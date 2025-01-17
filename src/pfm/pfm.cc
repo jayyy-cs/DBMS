@@ -76,15 +76,17 @@ namespace PeterDB {
         fileStream.read(buffer, PAGE_SIZE);
 
         // Extract counters from the metadata
-        unsigned counters[3];
+        unsigned counters[4];
         std::memcpy(counters, buffer, sizeof(counters));
 
         // Initialize the FileHandle with the counters from the file
         fileHandle.readPageCounter = counters[0];
         fileHandle.writePageCounter = counters[1];
         fileHandle.appendPageCounter = counters[2];
+        fileHandle.totalPages = counters[3];
         fileHandle.isOccupied = true; // Mark the FileHandle as occupied
         fileHandle.fileName = fileName;
+
 
         fileStream.close();
         return 0; // Success
@@ -123,6 +125,7 @@ namespace PeterDB {
         fileHandle.appendPageCounter = 0;
         fileHandle.isOccupied = false;
         fileHandle.fileName = "";
+        fileHandle.totalPages = 0;
 
         return 0;
     }
@@ -133,12 +136,42 @@ namespace PeterDB {
         appendPageCounter = 0;
         isOccupied = false;
         fileName = "";
+        totalPages = 0;
     }
 
     FileHandle::~FileHandle() = default;
 
     RC FileHandle::readPage(PageNum pageNum, void *data) {
-        return -1;
+        // Validate the associated file or pagNum
+        if (fileName.empty() || pageNum > totalPages) {
+            return -1;
+        }
+
+        // Open the file in binary read mode
+        std::ifstream file(fileName, std::ios::binary);
+        if (!file.is_open()) {
+            return -1;
+        }
+
+        // Seek to the start of the requested page
+        file.seekg(pageNum * PAGE_SIZE, std::ios::beg);
+        if (!file.good()) {
+            file.close();
+            return -1;
+        }
+
+        // Read the page into the provided memory block
+        file.read(static_cast<char *>(data), PAGE_SIZE);
+        if (!file.good()) {
+            file.close();
+            return -1; // Failed to read the page
+        }
+
+        file.close();
+
+        // Increment the readPageCounter
+        readPageCounter++;
+        return 0;
     }
 
     RC FileHandle::writePage(PageNum pageNum, const void *data) {
@@ -146,15 +179,42 @@ namespace PeterDB {
     }
 
     RC FileHandle::appendPage(const void *data) {
-        return -1;
+        // Validate the associated file
+        if (fileName.empty()) {
+            return -1;
+        }
+
+        // Open the file in binary write mode and move to the end
+        std::fstream file(fileName, std::ios::in | std::ios::out | std::ios::binary | std::ios::app);
+        if (!file.is_open()) {
+            return -1;
+        }
+
+        // Write the data to the end of the file (append a new page)
+        file.seekp(totalPages * PAGE_SIZE, std::ios::beg);
+        file.write(static_cast<const char *>(data), PAGE_SIZE);
+        if (!file.good()) {
+            file.close();
+            return -1;
+        }
+
+        file.close();
+        totalPages++;
+        appendPageCounter++;
+        std::cout << totalPages << std::endl;
+        return 0;
     }
 
     unsigned FileHandle::getNumberOfPages() {
-        return -1;
+        return totalPages;
     }
 
     RC FileHandle::collectCounterValues(unsigned &readPageCount, unsigned &writePageCount, unsigned &appendPageCount) {
-        return -1;
+        readPageCount = readPageCounter;
+        writePageCount = writePageCounter;
+        appendPageCount = appendPageCounter;
+
+        return 0;
     }
 
 } // namespace PeterDB

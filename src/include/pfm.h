@@ -37,6 +37,7 @@ namespace PeterDB {
         unsigned appendPageCounter;
         bool isOccupied; // Flag to indicate if this FileHandle is associated with a file
         std::string fileName;
+        unsigned totalPages;
 
         FileHandle();                                                       // Default constructor
         ~FileHandle();                                                      // Destructor
