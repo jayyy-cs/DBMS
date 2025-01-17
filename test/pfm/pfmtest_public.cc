@@ -85,6 +85,7 @@ namespace PeterDBTesting {
         ASSERT_TRUE(getFileSize(fileName) % PAGE_SIZE == 0) << "File size should always be multiples of PAGE_SIZE.";
 
         // Get the number of pages in the test file. In this case, it should be zero.
+        std::cout << "isOccupied: " << fileHandle.isOccupied << ", totalPages: " << fileHandle.totalPages << std::endl;
         ASSERT_EQ(fileHandle.getNumberOfPages(), 0) << "The page count should be zero at this moment.";
 
     }

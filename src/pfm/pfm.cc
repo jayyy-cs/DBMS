@@ -31,6 +31,18 @@ namespace PeterDB {
             return -1;
         }
 
+        // Initialize metadata page (hidden page 0)
+        char buffer[PAGE_SIZE] = {0};
+        unsigned counters[4] = {0, 0, 0, 1};
+        std::memcpy(buffer, counters, sizeof(counters));
+
+        // Write metadata to the first page (page 0)
+        newFile.write(buffer, PAGE_SIZE);
+        if (!newFile.good()) {
+            newFile.close();
+            return -1;
+        }
+
         newFile.close();
         return 0;
     }
@@ -105,7 +117,7 @@ namespace PeterDB {
 
         // Prepare metadata to write back to the file
         char buffer[PAGE_SIZE] = {0};
-        unsigned counters[3] = {fileHandle.readPageCounter, fileHandle.writePageCounter, fileHandle.appendPageCounter};
+        unsigned counters[4] = {fileHandle.readPageCounter, fileHandle.writePageCounter, fileHandle.appendPageCounter, fileHandle.totalPages};
         std::memcpy(buffer, counters, sizeof(counters));
 
         // Write metadata to the first page
@@ -125,7 +137,7 @@ namespace PeterDB {
         fileHandle.appendPageCounter = 0;
         fileHandle.isOccupied = false;
         fileHandle.fileName = "";
-        fileHandle.totalPages = 0;
+        fileHandle.totalPages = 1;
 
         return 0;
     }
@@ -136,16 +148,18 @@ namespace PeterDB {
         appendPageCounter = 0;
         isOccupied = false;
         fileName = "";
-        totalPages = 0;
+        totalPages = 1;
     }
 
     FileHandle::~FileHandle() = default;
 
     RC FileHandle::readPage(PageNum pageNum, void *data) {
         // Validate the associated file or pagNum
-        if (fileName.empty() || pageNum > totalPages) {
+        if (fileName.empty() || pageNum >= totalPages - 1) {
             return -1;
         }
+
+        PageNum actualPageNum = pageNum + 1;
 
         // Open the file in binary read mode
         std::ifstream file(fileName, std::ios::binary);
@@ -154,7 +168,7 @@ namespace PeterDB {
         }
 
         // Seek to the start of the requested page
-        file.seekg(pageNum * PAGE_SIZE, std::ios::beg);
+        file.seekg(actualPageNum * PAGE_SIZE, std::ios::beg);
         if (!file.good()) {
             file.close();
             return -1;
@@ -168,14 +182,40 @@ namespace PeterDB {
         }
 
         file.close();
-
-        // Increment the readPageCounter
         readPageCounter++;
         return 0;
     }
 
     RC FileHandle::writePage(PageNum pageNum, const void *data) {
-        return -1;
+        // Validate the associated file and pageNum
+        if (fileName.empty() || pageNum >= totalPages - 1) {
+            return -1;
+        }
+        PageNum actualPageNum = pageNum + 1;
+
+        // Open the file in binary read/write mode
+        std::fstream file(fileName, std::ios::in | std::ios::out | std::ios::binary);
+        if (!file.is_open()) {
+            return -1;
+        }
+
+        // Seek to the start of the specified page
+        file.seekp(actualPageNum * PAGE_SIZE, std::ios::beg);
+        if (!file.good()) {
+            file.close();
+            return -1;
+        }
+
+        // Write the data to the specified page
+        file.write(static_cast<const char *>(data), PAGE_SIZE);
+        if (!file.good()) {
+            file.close();
+            return -1;
+        }
+
+        file.close();
+        writePageCounter++;
+        return 0;
     }
 
     RC FileHandle::appendPage(const void *data) {
@@ -185,28 +225,38 @@ namespace PeterDB {
         }
 
         // Open the file in binary write mode and move to the end
-        std::fstream file(fileName, std::ios::in | std::ios::out | std::ios::binary | std::ios::app);
+        std::fstream file(fileName, std::ios::in | std::ios::out | std::ios::binary);
         if (!file.is_open()) {
             return -1;
         }
 
         // Write the data to the end of the file (append a new page)
-        file.seekp(totalPages * PAGE_SIZE, std::ios::beg);
+        file.seekp(totalPages * PAGE_SIZE, std::ios::beg); // Calculate offset for the new page
         file.write(static_cast<const char *>(data), PAGE_SIZE);
         if (!file.good()) {
             file.close();
             return -1;
         }
-
-        file.close();
         totalPages++;
         appendPageCounter++;
-        std::cout << totalPages << std::endl;
+
+        // Update metadata page
+        char buffer[PAGE_SIZE] = {0};
+        unsigned counters[4] = {readPageCounter, writePageCounter, appendPageCounter, totalPages};
+        std::memcpy(buffer, counters, sizeof(counters));
+        file.seekp(0, std::ios::beg); // Write metadata to page 0
+        file.write(buffer, PAGE_SIZE);
+        if (!file.good()) {
+            file.close();
+            return -1; // Failed to update metadata
+        }
+
+        file.close();
         return 0;
     }
 
     unsigned FileHandle::getNumberOfPages() {
-        return totalPages;
+        return totalPages - 1;
     }
 
     RC FileHandle::collectCounterValues(unsigned &readPageCount, unsigned &writePageCount, unsigned &appendPageCount) {
