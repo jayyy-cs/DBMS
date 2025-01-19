@@ -50,7 +50,7 @@ namespace PeterDB {
 
         // Iterate through each field and serialize
         for (unsigned i = 0; i < numFields; ++i) {
-            bool isNull = nullIndicator[i / 8] & (1 << (7 - (i % 8)));
+            const bool isNull = nullIndicator[i / 8] & (1 << (7 - (i % 8)));
 
             if (!isNull) {
                 // Serialize the field based on its type
@@ -75,6 +75,7 @@ namespace PeterDB {
                     fieldData += varcharLength;
                 }
             }
+
         }
 
         return offset;
@@ -87,6 +88,12 @@ namespace PeterDB {
         if (serializedRecord == nullptr) return -1; // Check for allocation failure
         unsigned recordSize = serializeRecord(recordDescriptor, data, serializedRecord);
 
+        if (recordSize + 2 * sizeof(unsigned) > PAGE_SIZE) {
+            std::cerr << "Error: Record size exceeds page size\n";
+            free(serializedRecord);
+            return -1;
+        }
+
         // Step 2: Locate a target page
         unsigned numPages = fileHandle.getNumberOfPages();
         unsigned targetPage = 0;
@@ -95,7 +102,7 @@ namespace PeterDB {
             free(serializedRecord);
             return -1;
         }
-        unsigned freeSpace = 0, numSlots = 0;
+        unsigned freeSpace = PAGE_SIZE - 2 * sizeof(unsigned), numSlots = 0;
 
         // Look for a page with enough free space from the start of the file.
         for (unsigned i = 0; i < numPages; ++i) {
@@ -104,7 +111,6 @@ namespace PeterDB {
                 free(pageBuffer);
                 return -1;
             }
-
             // Read free space and number of slots
             std::memcpy(&freeSpace, pageBuffer + PAGE_SIZE - sizeof(unsigned), sizeof(unsigned));
             std::memcpy(&numSlots, pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), sizeof(unsigned));
@@ -131,14 +137,36 @@ namespace PeterDB {
 
         // Step 3: Insert the record
         unsigned insertOffset = 0;
-        if (numSlots > 0) {
-            unsigned lastSlotEndOffset = 0;
-            // Locate the last slot entry in the slot directory
-            unsigned lastSlotOffset = PAGE_SIZE - (numSlots * 2 * sizeof(unsigned)) - 2 * sizeof(unsigned);
-            std::memcpy(&lastSlotEndOffset, pageBuffer + lastSlotOffset, sizeof(unsigned));
-            insertOffset = lastSlotEndOffset; // Set the insert offset to the end of the last record
+        if (freeSpace < recordSize + 2 * sizeof(unsigned)) { // check for space
+            // Initialize a new page
+            std::memset(pageBuffer, 0, PAGE_SIZE); // Clear the page buffer
+            freeSpace = PAGE_SIZE - 2 * sizeof(unsigned); // Reset free space for a new page
+            numSlots = 0; // No slots yet in the new page
+            insertOffset = 0; // New page starts at offset 0
+
+            // Update metadata for the new page
+            std::memcpy(pageBuffer + PAGE_SIZE - sizeof(unsigned), &freeSpace, sizeof(unsigned)); // Free space
+            std::memcpy(pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), &numSlots, sizeof(unsigned)); // Slot count
+
+            // Append the new page
+            if (fileHandle.appendPage(pageBuffer) != 0) {
+                free(serializedRecord);
+                free(pageBuffer);
+                return -1;
+            }
+
+            // Update targetPage to the newly appended page
+            targetPage = numPages;
         } else {
-            insertOffset = 0;
+            if (numSlots > 0) {
+                unsigned lastSlotEndOffset = 0;
+                // Locate the last slot entry in the slot directory
+                unsigned lastSlotOffset = PAGE_SIZE - (numSlots * 2 * sizeof(unsigned)) - 2 * sizeof(unsigned);
+                std::memcpy(&lastSlotEndOffset, pageBuffer + lastSlotOffset, sizeof(unsigned));
+                insertOffset = lastSlotEndOffset; // Set the insert offset to the end of the last record
+            } else {
+                insertOffset = 0;
+            }
         }
 
         std::memcpy(pageBuffer + insertOffset, serializedRecord, recordSize); // Copy record to the page
@@ -148,24 +176,20 @@ namespace PeterDB {
         unsigned newSlotOffset = PAGE_SIZE - ((numSlots + 1) * 2 * sizeof(unsigned)) - 2 * sizeof(unsigned);
         std::memcpy(pageBuffer + newSlotOffset, &newSlotEndOffset, sizeof(unsigned)); // Record end position
         std::memcpy(pageBuffer + newSlotOffset + sizeof(unsigned), &recordSize, sizeof(unsigned)); // Record size
-
         // Update free space and slot count
         freeSpace -= (recordSize + 2 * sizeof(unsigned));
         numSlots++;
         std::memcpy(pageBuffer + PAGE_SIZE - sizeof(unsigned), &freeSpace, sizeof(unsigned));
         std::memcpy(pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), &numSlots, sizeof(unsigned));
-
         // Write the updated page back to disk
         if (fileHandle.writePage(targetPage, pageBuffer) != 0) {
             free(serializedRecord);
             free(pageBuffer);
             return -1;
         }
-
         // Step 5: Set the RID
         rid.pageNum = targetPage;
         rid.slotNum = numSlots;
-
         free(serializedRecord);
         free(pageBuffer);
         return 0;

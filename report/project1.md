@@ -3,9 +3,9 @@
 
 ### 1. Basic information
  - Team #:
- - Github Repo Link:
- - Student 1 UCI NetID:
- - Student 1 Name:
+ - Github Repo Link:https://github.com/weichiy/cs222-winter25-weichiy
+ - Student 1 UCI NetID: weichiy
+ - Student 1 Name:Jay Yen
  - Student 2 UCI NetID (if applicable):
  - Student 2 Name (if applicable):
 

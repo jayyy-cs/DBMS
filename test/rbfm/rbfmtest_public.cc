@@ -127,10 +127,8 @@ namespace PeterDBTesting {
 
         // NULL field indicator
         nullsIndicator = initializeNullFieldsIndicator(recordDescriptor);
-
         // Insert 2000 records into file
         for (int i = 0; i < numRecords; i++) {
-
             // Test insert Record
             int size = 0;
             memset(inBuffer, 0, 1000);
@@ -138,12 +136,10 @@ namespace PeterDBTesting {
 
             ASSERT_EQ(rbfm.insertRecord(fileHandle, recordDescriptor, inBuffer, rid), success)
                                         << "Inserting a inBuffer should succeed.";
-
             // Leave rid and sizes for next test to examine
             rids.push_back(rid);
             sizes.push_back(size);
         }
-
         ASSERT_EQ(rids.size(), numRecords) << "Reading records should succeed.";
         ASSERT_EQ(sizes.size(), (unsigned) numRecords) << "Reading records should succeed.";
 
