@@ -93,29 +93,27 @@ namespace PeterDB {
         char pageBuffer[PAGE_SIZE] = {0};
         unsigned freeSpace = 0, numSlots = 0;
 
-        // Look for a page with enough free space
+        // Look for a page with enough free space from the start of the file.
         for (unsigned i = 0; i < numPages; ++i) {
             if (fileHandle.readPage(i, pageBuffer) != 0) return -1;
 
-            // Read free space and number of slots from the end of the page
+            // Read free space and number of slots
             std::memcpy(&freeSpace, pageBuffer + PAGE_SIZE - sizeof(unsigned), sizeof(unsigned));
             std::memcpy(&numSlots, pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), sizeof(unsigned));
 
-            if (freeSpace >= recordSize + 2 * sizeof(unsigned)) { // Record size + slot entry size
+            if (freeSpace >= recordSize + 2 * sizeof(unsigned)) { // Record size + slot entry
                 targetPage = i;
-                break;
+                break; // Use this page
             }
         }
 
         // If no page has enough space, append a new page
         if (targetPage == numPages) {
-            std::memset(pageBuffer, 0, PAGE_SIZE); // Initialize a new page
-            freeSpace = PAGE_SIZE - 2 * sizeof(unsigned); // Initial free space
+            std::memset(pageBuffer, 0, PAGE_SIZE);
+            freeSpace = PAGE_SIZE - 2 * sizeof(unsigned);
             numSlots = 0;
-
             std::memcpy(pageBuffer + PAGE_SIZE - sizeof(unsigned), &freeSpace, sizeof(unsigned));
             std::memcpy(pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), &numSlots, sizeof(unsigned));
-
             if (fileHandle.appendPage(pageBuffer) != 0) return -1;
         }
 
@@ -140,7 +138,7 @@ namespace PeterDB {
         std::memcpy(pageBuffer + newSlotOffset + sizeof(unsigned), &recordSize, sizeof(unsigned)); // Record size
 
         // Update free space and slot count
-        freeSpace -= recordSize + 2 * sizeof(unsigned);
+        freeSpace -= (recordSize + 2 * sizeof(unsigned));
         numSlots++;
         std::memcpy(pageBuffer + PAGE_SIZE - sizeof(unsigned), &freeSpace, sizeof(unsigned));
         std::memcpy(pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), &numSlots, sizeof(unsigned));
@@ -158,6 +156,7 @@ namespace PeterDB {
     RC RecordBasedFileManager::readRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
                                           const RID &rid, void *data) {
 
+
         // Step 1: Read the specified page into a buffer
         char pageBuffer[PAGE_SIZE] = {0};
         if (fileHandle.readPage(rid.pageNum, pageBuffer) != 0) {
@@ -165,15 +164,14 @@ namespace PeterDB {
         }
 
         // Step 2: Access the slot directory to retrieve the record's offset and size
-        unsigned slotOffset = PAGE_SIZE - (rid.slotNum) * 2 * sizeof(unsigned) - 2 * sizeof(unsigned);
-        unsigned recordEndOffset = 0;
-        unsigned recordSize = 0;
+
+        unsigned slotOffset = PAGE_SIZE - rid.slotNum * 2 * sizeof(unsigned) - 2 * sizeof(unsigned);
+        unsigned recordEndOffset = 0, recordSize = 0;
 
         // Validate the slot entry
         std::memcpy(&recordEndOffset, pageBuffer + slotOffset, sizeof(unsigned));
         std::memcpy(&recordSize, pageBuffer + slotOffset + sizeof(unsigned), sizeof(unsigned));
 
-        std::cout << "RecordEndOffset: " << recordEndOffset << " and RecordSize: " << recordSize << std::endl;
         if (recordEndOffset == 0 || recordSize == 0) {
             return -1;
         }

@@ -98,7 +98,6 @@ namespace PeterDB {
         RC insertRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor, const void *data,
                         RID &rid);
 
-        unsigned deserializeRecord(const std::vector<Attribute> &recordDescriptor, const char *serializedRecord, void *data);
         // Read a record identified by the given rid.
         RC readRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor, const RID &rid, void *data);
 
