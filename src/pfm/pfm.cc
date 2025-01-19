@@ -32,17 +32,24 @@ namespace PeterDB {
         }
 
         // Initialize the hidden metadata page
-        char buffer[PAGE_SIZE] = {0};
+        char *buffer = (char *)malloc(PAGE_SIZE);
+        if (buffer == nullptr) {
+            newFile.close();
+            return -1; // Memory allocation failed
+        }
+        std::memset(buffer, 0, PAGE_SIZE); // Initialize the buffer to zero
         unsigned counters[4] = {0, 0, 0, 1}; // Initialize counters (read, write, append, totalPages = 1)
         std::memcpy(buffer, counters, sizeof(counters));
 
         // Write the hidden metadata page to the file
         newFile.write(buffer, PAGE_SIZE);
         if (!newFile.good()) {
+            free(buffer);
             newFile.close();
             return -1; // Failed to write the hidden page
         }
 
+        free(buffer);
         newFile.close();
         return 0; // Success
     }
@@ -76,9 +83,17 @@ namespace PeterDB {
         }
 
         // Prepare metadata to write to the hidden page (page 0)
-        char buffer[PAGE_SIZE] = {0};
+        char *buffer = (char *)malloc(PAGE_SIZE);
+        if (buffer == nullptr) {
+            file.close();
+            return -1; // Memory allocation failed
+        }
+
+        // Read the hidden metadata page (page 0)
+        std::memset(buffer, 0, PAGE_SIZE); // Initialize buffer
         file.read(buffer, PAGE_SIZE);
         if (!file.good()) {
+            free(buffer);
             file.close();
             return -1;
         }
@@ -93,6 +108,7 @@ namespace PeterDB {
         fileHandle.isOccupied = true;
         fileHandle.fileName = fileName;
 
+        free(buffer);
         file.close();
         return 0;
     }
@@ -110,7 +126,14 @@ namespace PeterDB {
         }
 
         // Prepare metadata to write back to the file
-        char buffer[PAGE_SIZE] = {0};
+        char *buffer = (char *)malloc(PAGE_SIZE);
+        if (buffer == nullptr) {
+            file.close();
+            return -1; // Memory allocation failed
+        }
+
+        // Initialize the buffer and prepare metadata to write back to the file
+        std::memset(buffer, 0, PAGE_SIZE);
         unsigned counters[4] = {
             fileHandle.readPageCounter,
             fileHandle.writePageCounter,
@@ -122,10 +145,12 @@ namespace PeterDB {
         file.seekp(0, std::ios::beg);
         file.write(buffer, PAGE_SIZE);
         if (!file.good()) {
+            free(buffer);
             file.close();
             return -1;
         }
 
+        free(buffer);
         file.close();
         fileHandle.isOccupied = false;
         return 0;
@@ -149,13 +174,27 @@ namespace PeterDB {
         }
 
         // Prepare metadata to write back to the hidden page
-        char buffer[PAGE_SIZE] = {0};
+        char *buffer = (char *)malloc(PAGE_SIZE);
+        if (buffer == nullptr) {
+            file.close();
+            return; // Memory allocation failed
+        }
+
+        // Initialize the buffer and prepare metadata to write back to the hidden page
+        std::memset(buffer, 0, PAGE_SIZE);
         unsigned counters[4] = {readPageCounter, writePageCounter, appendPageCounter, totalPages};
         std::memcpy(buffer, counters, sizeof(counters));
 
+        // Write the metadata to the hidden page (page 0)
         file.seekp(0, std::ios::beg);
         file.write(buffer, PAGE_SIZE);
+        if (!file.good()) {
+            free(buffer);
+            file.close();
+            return;
+        }
 
+        free(buffer);
         file.close();
     }
 

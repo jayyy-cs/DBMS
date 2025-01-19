@@ -2,8 +2,7 @@
 #include <cstring>
 #include <cmath>
 #include <iostream>
-#include <sstream> // for debug in readRecord
-#include <iomanip> // for debug in readRecord
+
 
 namespace PeterDB {
     RecordBasedFileManager &RecordBasedFileManager::instance() {
@@ -84,18 +83,27 @@ namespace PeterDB {
     RC RecordBasedFileManager::insertRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
                                             const void *data, RID &rid) {
         // Step 1: Serialize the record
-        char serializedRecord[PAGE_SIZE] = {0};
+        char *serializedRecord = (char *)malloc(PAGE_SIZE); // Allocate memory for serialized record
+        if (serializedRecord == nullptr) return -1; // Check for allocation failure
         unsigned recordSize = serializeRecord(recordDescriptor, data, serializedRecord);
 
         // Step 2: Locate a target page
         unsigned numPages = fileHandle.getNumberOfPages();
         unsigned targetPage = 0;
-        char pageBuffer[PAGE_SIZE] = {0};
+        char *pageBuffer = (char *)malloc(PAGE_SIZE); // Allocate memory for page buffer
+        if (pageBuffer == nullptr) {
+            free(serializedRecord);
+            return -1;
+        }
         unsigned freeSpace = 0, numSlots = 0;
 
         // Look for a page with enough free space from the start of the file.
         for (unsigned i = 0; i < numPages; ++i) {
-            if (fileHandle.readPage(i, pageBuffer) != 0) return -1;
+            if (fileHandle.readPage(i, pageBuffer) != 0) {
+                free(serializedRecord);
+                free(pageBuffer);
+                return -1;
+            }
 
             // Read free space and number of slots
             std::memcpy(&freeSpace, pageBuffer + PAGE_SIZE - sizeof(unsigned), sizeof(unsigned));
@@ -114,7 +122,11 @@ namespace PeterDB {
             numSlots = 0;
             std::memcpy(pageBuffer + PAGE_SIZE - sizeof(unsigned), &freeSpace, sizeof(unsigned));
             std::memcpy(pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), &numSlots, sizeof(unsigned));
-            if (fileHandle.appendPage(pageBuffer) != 0) return -1;
+            if (fileHandle.appendPage(pageBuffer) != 0) {
+                free(serializedRecord);
+                free(pageBuffer);
+                return -1;
+            }
         }
 
         // Step 3: Insert the record
@@ -144,12 +156,18 @@ namespace PeterDB {
         std::memcpy(pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), &numSlots, sizeof(unsigned));
 
         // Write the updated page back to disk
-        if (fileHandle.writePage(targetPage, pageBuffer) != 0) return -1;
+        if (fileHandle.writePage(targetPage, pageBuffer) != 0) {
+            free(serializedRecord);
+            free(pageBuffer);
+            return -1;
+        }
 
         // Step 5: Set the RID
         rid.pageNum = targetPage;
         rid.slotNum = numSlots;
 
+        free(serializedRecord);
+        free(pageBuffer);
         return 0;
     }
 
@@ -158,8 +176,10 @@ namespace PeterDB {
 
 
         // Step 1: Read the specified page into a buffer
-        char pageBuffer[PAGE_SIZE] = {0};
+        char *pageBuffer = (char *)malloc(PAGE_SIZE); // Allocate memory for page buffer
+        if (pageBuffer == nullptr) return -1; // Check for allocation failure
         if (fileHandle.readPage(rid.pageNum, pageBuffer) != 0) {
+            free(pageBuffer);
             return -1;
         }
 
@@ -173,6 +193,7 @@ namespace PeterDB {
         std::memcpy(&recordSize, pageBuffer + slotOffset + sizeof(unsigned), sizeof(unsigned));
 
         if (recordEndOffset == 0 || recordSize == 0) {
+            free(pageBuffer);
             return -1;
         }
 
@@ -182,6 +203,7 @@ namespace PeterDB {
         // Step 4: Copy the record data from the page buffer into the output buffer
         std::memcpy(data, pageBuffer + recordStartOffset, recordSize);
 
+        free(pageBuffer);
         return 0; // Success
     }
 
@@ -261,4 +283,3 @@ namespace PeterDB {
     }
 
 } // namespace PeterDB
-
