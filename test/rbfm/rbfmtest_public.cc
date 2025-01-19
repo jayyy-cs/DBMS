@@ -25,12 +25,11 @@ namespace PeterDBTesting {
 
         // Insert a inBuffer into a file and print the inBuffer
         prepareRecord((int) (int) recordDescriptor.size(), nullsIndicator, 8, "Anteater", 25, 177.8, 6200, inBuffer, recordSize);
-
         std::ostringstream stream;
         rbfm.printRecord(recordDescriptor, inBuffer, stream);
+
         ASSERT_NO_FATAL_FAILURE(
                 checkPrintRecord("EmpName: Anteater, Age: 25, Height: 177.8, Salary: 6200", stream.str()));
-
         ASSERT_EQ(rbfm.insertRecord(fileHandle, recordDescriptor, inBuffer, rid), success)
                                     << "Inserting a inBuffer should succeed.";
 

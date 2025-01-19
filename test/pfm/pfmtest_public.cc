@@ -159,7 +159,6 @@ namespace PeterDBTesting {
         generateData(inBuffer, PAGE_SIZE);
         ASSERT_EQ(memcmp(inBuffer, outBuffer, PAGE_SIZE), 0)
                                     << "Checking the integrity of the page should succeed.";
-
     }
 
     TEST_F(PFM_Page_Test, write_nonexistent_page) {
@@ -167,10 +166,9 @@ namespace PeterDBTesting {
         inBuffer = malloc(PAGE_SIZE);
         generateData(inBuffer, PAGE_SIZE);
         ASSERT_NE(fileHandle.writePage(1, inBuffer), success) << "Reading a nonexistent page should not succeed.";
-
     }
 
-    TEST_F (PFM_Page_Test, write_and_read_pages) {
+    TEST_F(PFM_Page_Test, write_and_read_pages) {
         // Functions Tested:
         // 1. Open File
         // 2. Write Page

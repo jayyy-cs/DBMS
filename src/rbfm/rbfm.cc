@@ -1,4 +1,9 @@
 #include "src/include/rbfm.h"
+#include <cstring>
+#include <cmath>
+#include <iostream>
+#include <sstream> // for debug in readRecord
+#include <iomanip> // for debug in readRecord
 
 namespace PeterDB {
     RecordBasedFileManager &RecordBasedFileManager::instance() {
@@ -15,29 +20,171 @@ namespace PeterDB {
     RecordBasedFileManager &RecordBasedFileManager::operator=(const RecordBasedFileManager &) = default;
 
     RC RecordBasedFileManager::createFile(const std::string &fileName) {
-        return -1;
+        return PagedFileManager::instance().createFile(fileName);
     }
 
     RC RecordBasedFileManager::destroyFile(const std::string &fileName) {
-        return -1;
+        return PagedFileManager::instance().destroyFile(fileName);
     }
 
     RC RecordBasedFileManager::openFile(const std::string &fileName, FileHandle &fileHandle) {
-        return -1;
+        return PagedFileManager::instance().openFile(fileName, fileHandle);
     }
 
     RC RecordBasedFileManager::closeFile(FileHandle &fileHandle) {
-        return -1;
+        return PagedFileManager::instance().closeFile(fileHandle);
+    }
+
+    unsigned RecordBasedFileManager::serializeRecord(const std::vector<Attribute> &recordDescriptor, const void *data, char *serializedRecord) {
+        unsigned offset = 0;
+
+        // Number of fields and null-indicator size
+        unsigned numFields = recordDescriptor.size();
+        unsigned nullIndicatorSize = std::ceil((double)numFields / 8);
+
+        // Copy the null-indicator
+        const char *nullIndicator = static_cast<const char *>(data);
+        std::memcpy(serializedRecord, nullIndicator, nullIndicatorSize);
+        offset += nullIndicatorSize;
+
+        const char *fieldData = static_cast<const char *>(data) + nullIndicatorSize;
+
+        // Iterate through each field and serialize
+        for (unsigned i = 0; i < numFields; ++i) {
+            bool isNull = nullIndicator[i / 8] & (1 << (7 - (i % 8)));
+
+            if (!isNull) {
+                // Serialize the field based on its type
+                if (recordDescriptor[i].type == TypeInt) {
+                    std::memcpy(serializedRecord + offset, fieldData, sizeof(int));
+                    offset += sizeof(int);
+                    fieldData += sizeof(int);
+                } else if (recordDescriptor[i].type == TypeReal) {
+                    std::memcpy(serializedRecord + offset, fieldData, sizeof(float));
+                    offset += sizeof(float);
+                    fieldData += sizeof(float);
+                } else if (recordDescriptor[i].type == TypeVarChar) {
+                    // Serialize the varchar: length + string
+                    unsigned varcharLength;
+                    std::memcpy(&varcharLength, fieldData, sizeof(unsigned)); // Extract length
+                    std::memcpy(serializedRecord + offset, &varcharLength, sizeof(unsigned));
+                    offset += sizeof(unsigned);
+                    fieldData += sizeof(unsigned);
+
+                    std::memcpy(serializedRecord + offset, fieldData, varcharLength); // Copy the actual string
+                    offset += varcharLength;
+                    fieldData += varcharLength;
+                }
+            }
+        }
+
+        return offset;
     }
 
     RC RecordBasedFileManager::insertRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
                                             const void *data, RID &rid) {
-        return -1;
+        // Step 1: Serialize the record
+        char serializedRecord[PAGE_SIZE] = {0};
+        unsigned recordSize = serializeRecord(recordDescriptor, data, serializedRecord);
+
+        // Step 2: Locate a target page
+        unsigned numPages = fileHandle.getNumberOfPages();
+        unsigned targetPage = 0;
+        char pageBuffer[PAGE_SIZE] = {0};
+        unsigned freeSpace = 0, numSlots = 0;
+
+        // Look for a page with enough free space
+        for (unsigned i = 0; i < numPages; ++i) {
+            if (fileHandle.readPage(i, pageBuffer) != 0) return -1;
+
+            // Read free space and number of slots from the end of the page
+            std::memcpy(&freeSpace, pageBuffer + PAGE_SIZE - sizeof(unsigned), sizeof(unsigned));
+            std::memcpy(&numSlots, pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), sizeof(unsigned));
+
+            if (freeSpace >= recordSize + 2 * sizeof(unsigned)) { // Record size + slot entry size
+                targetPage = i;
+                break;
+            }
+        }
+
+        // If no page has enough space, append a new page
+        if (targetPage == numPages) {
+            std::memset(pageBuffer, 0, PAGE_SIZE); // Initialize a new page
+            freeSpace = PAGE_SIZE - 2 * sizeof(unsigned); // Initial free space
+            numSlots = 0;
+
+            std::memcpy(pageBuffer + PAGE_SIZE - sizeof(unsigned), &freeSpace, sizeof(unsigned));
+            std::memcpy(pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), &numSlots, sizeof(unsigned));
+
+            if (fileHandle.appendPage(pageBuffer) != 0) return -1;
+        }
+
+        // Step 3: Insert the record
+        unsigned insertOffset = 0;
+        if (numSlots > 0) {
+            unsigned lastSlotEndOffset = 0;
+            // Locate the last slot entry in the slot directory
+            unsigned lastSlotOffset = PAGE_SIZE - (numSlots * 2 * sizeof(unsigned)) - 2 * sizeof(unsigned);
+            std::memcpy(&lastSlotEndOffset, pageBuffer + lastSlotOffset, sizeof(unsigned));
+            insertOffset = lastSlotEndOffset; // Set the insert offset to the end of the last record
+        } else {
+            insertOffset = 0;
+        }
+
+        std::memcpy(pageBuffer + insertOffset, serializedRecord, recordSize); // Copy record to the page
+
+        // Step 4: Update the slot directory
+        unsigned newSlotEndOffset = insertOffset + recordSize;
+        unsigned newSlotOffset = PAGE_SIZE - ((numSlots + 1) * 2 * sizeof(unsigned)) - 2 * sizeof(unsigned);
+        std::memcpy(pageBuffer + newSlotOffset, &newSlotEndOffset, sizeof(unsigned)); // Record end position
+        std::memcpy(pageBuffer + newSlotOffset + sizeof(unsigned), &recordSize, sizeof(unsigned)); // Record size
+
+        // Update free space and slot count
+        freeSpace -= recordSize + 2 * sizeof(unsigned);
+        numSlots++;
+        std::memcpy(pageBuffer + PAGE_SIZE - sizeof(unsigned), &freeSpace, sizeof(unsigned));
+        std::memcpy(pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), &numSlots, sizeof(unsigned));
+
+        // Write the updated page back to disk
+        if (fileHandle.writePage(targetPage, pageBuffer) != 0) return -1;
+
+        // Step 5: Set the RID
+        rid.pageNum = targetPage;
+        rid.slotNum = numSlots;
+
+        return 0;
     }
 
     RC RecordBasedFileManager::readRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
                                           const RID &rid, void *data) {
-        return -1;
+
+        // Step 1: Read the specified page into a buffer
+        char pageBuffer[PAGE_SIZE] = {0};
+        if (fileHandle.readPage(rid.pageNum, pageBuffer) != 0) {
+            return -1;
+        }
+
+        // Step 2: Access the slot directory to retrieve the record's offset and size
+        unsigned slotOffset = PAGE_SIZE - (rid.slotNum) * 2 * sizeof(unsigned) - 2 * sizeof(unsigned);
+        unsigned recordEndOffset = 0;
+        unsigned recordSize = 0;
+
+        // Validate the slot entry
+        std::memcpy(&recordEndOffset, pageBuffer + slotOffset, sizeof(unsigned));
+        std::memcpy(&recordSize, pageBuffer + slotOffset + sizeof(unsigned), sizeof(unsigned));
+
+        std::cout << "RecordEndOffset: " << recordEndOffset << " and RecordSize: " << recordSize << std::endl;
+        if (recordEndOffset == 0 || recordSize == 0) {
+            return -1;
+        }
+
+        // Step 3: Calculate the record's start offset
+        unsigned recordStartOffset = recordEndOffset - recordSize;
+
+        // Step 4: Copy the record data from the page buffer into the output buffer
+        std::memcpy(data, pageBuffer + recordStartOffset, recordSize);
+
+        return 0; // Success
     }
 
     RC RecordBasedFileManager::deleteRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
@@ -47,7 +194,55 @@ namespace PeterDB {
 
     RC RecordBasedFileManager::printRecord(const std::vector<Attribute> &recordDescriptor, const void *data,
                                            std::ostream &out) {
-        return -1;
+        unsigned numFields = recordDescriptor.size();
+        unsigned nullIndicatorSize = std::ceil((double)numFields / 8);
+
+        const char *nullIndicator = static_cast<const char *>(data); // Null-indicator starts at the beginning of `data`
+        const char *fieldData = static_cast<const char *>(data) + nullIndicatorSize; // Data starts after null-indicator
+
+        for (unsigned i = 0; i < numFields; ++i) {
+            // Check if the current field is null
+            bool isNull = nullIndicator[i / 8] & (1 << (7 - (i % 8)));
+
+            // Append the field name to the output
+            out << recordDescriptor[i].name << ": ";
+
+            if (isNull) {
+                out << "NULL";
+            } else {
+                // Print the field value based on its type
+                if (recordDescriptor[i].type == TypeInt) {
+                    int intValue;
+                    std::memcpy(&intValue, fieldData, sizeof(int));
+                    out << intValue;
+                    fieldData += sizeof(int);
+                } else if (recordDescriptor[i].type == TypeReal) {
+                    float realValue;
+                    std::memcpy(&realValue, fieldData, sizeof(float));
+                    float roundedValue = std::round(realValue * 10.0f) / 10.0f;
+                    out << roundedValue;
+                    fieldData += sizeof(float);
+                } else if (recordDescriptor[i].type == TypeVarChar) {
+                    unsigned varcharLength;
+                    std::memcpy(&varcharLength, fieldData, sizeof(unsigned)); // Get the length of the string
+                    fieldData += sizeof(unsigned);
+
+                    std::string varcharValue(fieldData, varcharLength); // Extract the string
+                    out << varcharValue;
+                    fieldData += varcharLength;
+                }
+            }
+
+            // Add a comma and space after each field except the last one
+            if (i != numFields - 1) {
+                out << ", ";
+            }
+        }
+
+        // Add a newline at the end
+        out << "\n";
+
+        return 0;
     }
 
     RC RecordBasedFileManager::updateRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,

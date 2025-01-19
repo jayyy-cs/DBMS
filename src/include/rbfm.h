@@ -93,13 +93,14 @@ namespace PeterDB {
         //  !!! The same format is used for updateRecord(), the returned data of readRecord(), and readAttribute().
         // For example, refer to the Q8 of Project 1 wiki page.
 
+        unsigned serializeRecord(const std::vector<Attribute> &recordDescriptor, const void *data, char *serializedRecord);
         // Insert a record into a file
         RC insertRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor, const void *data,
                         RID &rid);
 
+        unsigned deserializeRecord(const std::vector<Attribute> &recordDescriptor, const char *serializedRecord, void *data);
         // Read a record identified by the given rid.
-        RC
-        readRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor, const RID &rid, void *data);
+        RC readRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor, const RID &rid, void *data);
 
         // Print the record that is passed to this utility method.
         // This method will be mainly used for debugging/testing.
