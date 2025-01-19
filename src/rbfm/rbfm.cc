@@ -263,8 +263,7 @@ namespace PeterDB {
                 } else if (recordDescriptor[i].type == TypeReal) {
                     float realValue;
                     std::memcpy(&realValue, fieldData, sizeof(float));
-                    float roundedValue = std::round(realValue * 10.0f) / 10.0f;
-                    out << roundedValue;
+                    out << realValue;
                     fieldData += sizeof(float);
                 } else if (recordDescriptor[i].type == TypeVarChar) {
                     unsigned varcharLength;
