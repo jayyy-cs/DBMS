@@ -172,15 +172,33 @@ namespace PeterDB {
         std::memcpy(pageBuffer + insertOffset, serializedRecord, recordSize); // Copy record to the page
 
         // Step 4: Update the slot directory
-        unsigned newSlotEndOffset = insertOffset + recordSize;
-        unsigned newSlotOffset = PAGE_SIZE - ((numSlots + 1) * 2 * sizeof(unsigned)) - 2 * sizeof(unsigned);
-        std::memcpy(pageBuffer + newSlotOffset, &newSlotEndOffset, sizeof(unsigned)); // Record end position
-        std::memcpy(pageBuffer + newSlotOffset + sizeof(unsigned), &recordSize, sizeof(unsigned)); // Record size
-        // Update free space and slot count
+        unsigned emptySlotIndex = 0;
+        bool foundEmptySlot = false;
+
+        for (unsigned i = 0; i < numSlots; ++i) {
+            unsigned slotEntryOffset = PAGE_SIZE - (i + 1) * 2 * sizeof(unsigned) - 2 * sizeof(unsigned);
+            unsigned offset = 0, size = 0;
+            std::memcpy(&offset, pageBuffer + slotEntryOffset, sizeof(unsigned));
+            std::memcpy(&size, pageBuffer + slotEntryOffset + sizeof(unsigned), sizeof(unsigned));
+
+            if (offset == 0 && size == 0) { // Empty slot found
+                emptySlotIndex = i;
+                foundEmptySlot = true;
+                break;
+            }
+        }
+        unsigned newSlotIndex = foundEmptySlot ? emptySlotIndex : numSlots; // Use empty slot or next slot
+        unsigned newSlotOffset = PAGE_SIZE - (newSlotIndex + 1) * 2 * sizeof(unsigned) - 2 * sizeof(unsigned);
+        unsigned recordEndOffset = insertOffset + recordSize;
+
+        std::memcpy(pageBuffer + newSlotOffset, &recordEndOffset, sizeof(unsigned));
+        std::memcpy(pageBuffer + newSlotOffset + sizeof(unsigned), &recordSize, sizeof(unsigned));
+
+        if (!foundEmptySlot) numSlots++;
         freeSpace -= (recordSize + 2 * sizeof(unsigned));
-        numSlots++;
         std::memcpy(pageBuffer + PAGE_SIZE - sizeof(unsigned), &freeSpace, sizeof(unsigned));
         std::memcpy(pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), &numSlots, sizeof(unsigned));
+
         // Write the updated page back to disk
         if (fileHandle.writePage(targetPage, pageBuffer) != 0) {
             free(serializedRecord);
@@ -189,7 +207,7 @@ namespace PeterDB {
         }
         // Step 5: Set the RID
         rid.pageNum = targetPage;
-        rid.slotNum = numSlots;
+        rid.slotNum = newSlotIndex + 1;
         free(serializedRecord);
         free(pageBuffer);
         return 0;
@@ -197,8 +215,6 @@ namespace PeterDB {
 
     RC RecordBasedFileManager::readRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
                                           const RID &rid, void *data) {
-
-
         // Step 1: Read the specified page into a buffer
         char *pageBuffer = (char *)malloc(PAGE_SIZE); // Allocate memory for page buffer
         if (pageBuffer == nullptr) return -1; // Check for allocation failure
@@ -208,14 +224,13 @@ namespace PeterDB {
         }
 
         // Step 2: Access the slot directory to retrieve the record's offset and size
-
         unsigned slotOffset = PAGE_SIZE - rid.slotNum * 2 * sizeof(unsigned) - 2 * sizeof(unsigned);
         unsigned recordEndOffset = 0, recordSize = 0;
 
         // Validate the slot entry
         std::memcpy(&recordEndOffset, pageBuffer + slotOffset, sizeof(unsigned));
         std::memcpy(&recordSize, pageBuffer + slotOffset + sizeof(unsigned), sizeof(unsigned));
-
+        
         if (recordEndOffset == 0 || recordSize == 0) {
             free(pageBuffer);
             return -1;
@@ -233,7 +248,85 @@ namespace PeterDB {
 
     RC RecordBasedFileManager::deleteRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
                                             const RID &rid) {
-        return -1;
+         // Step 1: Validate Input
+        if (rid.pageNum >= fileHandle.getNumberOfPages()) {
+            return -1; // Invalid page number
+        }
+
+        char *pageBuffer = (char *)malloc(PAGE_SIZE); // Allocate memory for the page
+        if (pageBuffer == nullptr) {
+            return -1; // Memory allocation failure
+        }
+
+        // Step 2: Read Page
+        if (fileHandle.readPage(rid.pageNum, pageBuffer) != 0) {
+            free(pageBuffer);
+            return -1; // Failed to read page
+        }
+
+        unsigned freeSpace = 0, numSlots = 0;
+        std::memcpy(&freeSpace, pageBuffer + PAGE_SIZE - sizeof(unsigned), sizeof(unsigned));
+        std::memcpy(&numSlots, pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), sizeof(unsigned));
+
+        // Step 3: Access Slot Directory and Retrieve Record Details
+        unsigned slotOffset = PAGE_SIZE - rid.slotNum * 2 * sizeof(unsigned) - 2 * sizeof(unsigned);
+        unsigned recordPosition = 0, recordSize = 0;
+        std::memcpy(&recordPosition, pageBuffer + slotOffset, sizeof(unsigned));
+        std::memcpy(&recordSize, pageBuffer + slotOffset + sizeof(unsigned), sizeof(unsigned));
+
+        // Validate Slot
+        if (recordPosition == 0 && recordSize == 0) {
+            free(pageBuffer);
+            return -1; // Slot is already empty or invalid
+        }
+
+        // Step 4: Determine the Starting Position for the Deleted Record
+        unsigned deletedRecordStart = (rid.slotNum == 1) ? 0 : 0;
+        if (rid.slotNum > 1) {
+            unsigned prevSlotOffset = PAGE_SIZE - rid.slotNum * 2 * sizeof(unsigned) - 2 * sizeof(unsigned) - recordSize;
+            std::memcpy(&deletedRecordStart, pageBuffer + prevSlotOffset, sizeof(unsigned));
+        }
+
+        // Step 5: Shift Records Left
+        unsigned shiftSize = recordSize;
+        unsigned remainingSize = PAGE_SIZE - recordPosition - shiftSize - (numSlots * 2 * sizeof(unsigned)) - 2 * sizeof(unsigned);
+        if (remainingSize > 0) {
+            std::memmove(pageBuffer + deletedRecordStart, pageBuffer + deletedRecordStart + shiftSize, remainingSize);
+        }
+
+        // Step 6: Update Slot Entries
+        for (unsigned i = 1; i <= numSlots; ++i) {
+            unsigned currentSlotOffset = PAGE_SIZE - i * 2 * sizeof(unsigned) - 2 * sizeof(unsigned);
+            unsigned currentPosition = 0, currentSize = 0;
+
+            std::memcpy(&currentPosition, pageBuffer + currentSlotOffset, sizeof(unsigned));
+            std::memcpy(&currentSize, pageBuffer + currentSlotOffset + sizeof(unsigned), sizeof(unsigned));
+
+            if (i == rid.slotNum) {
+                // Mark the deleted slot as empty
+                unsigned emptyPosition = 0, emptySize = 0;
+                std::memcpy(pageBuffer + currentSlotOffset, &emptyPosition, sizeof(unsigned));
+                std::memcpy(pageBuffer + currentSlotOffset + sizeof(unsigned), &emptySize, sizeof(unsigned));
+
+            } else if (currentPosition > recordPosition) {
+                // Update the record position for shifted records
+                currentPosition -= shiftSize;
+                std::memcpy(pageBuffer + currentSlotOffset, &currentPosition, sizeof(unsigned));
+            }
+        }
+
+        // Step 7: Update Metadata
+        freeSpace += recordSize; // Increase free space by the size of the deleted record
+        std::memcpy(pageBuffer + PAGE_SIZE - sizeof(unsigned), &freeSpace, sizeof(unsigned)); // Update free space
+
+        // Step 8: Write Page Back
+        if (fileHandle.writePage(rid.pageNum, pageBuffer) != 0) {
+            free(pageBuffer);
+            return -1; // Failed to write page
+        }
+
+        free(pageBuffer);
+        return 0; // Success
     }
 
     RC RecordBasedFileManager::printRecord(const std::vector<Attribute> &recordDescriptor, const void *data,
@@ -282,7 +375,6 @@ namespace PeterDB {
             }
         }
 
-        // Add a newline at the end
         out << "\n";
 
         return 0;
@@ -290,7 +382,106 @@ namespace PeterDB {
 
     RC RecordBasedFileManager::updateRecord(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
                                             const void *data, const RID &rid) {
-        return -1;
+        if (rid.pageNum >= fileHandle.getNumberOfPages()) {
+            return -1; // Invalid page number
+        }
+
+        char *pageBuffer = (char *)malloc(PAGE_SIZE); // Allocate memory for the page
+        if (pageBuffer == nullptr) {
+            return -1; // Memory allocation failure
+        }
+
+        // Step 2: Read Page
+        if (fileHandle.readPage(rid.pageNum, pageBuffer) != 0) {
+            free(pageBuffer);
+            return -1; // Failed to read page
+        }
+        unsigned freeSpace = 0, numSlots = 0;
+        std::memcpy(&freeSpace, pageBuffer + PAGE_SIZE - sizeof(unsigned), sizeof(unsigned));
+        std::memcpy(&numSlots, pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), sizeof(unsigned));
+
+        // Step 3: Access Slot Directory
+        unsigned slotOffset = PAGE_SIZE - (rid.slotNum) * 2 * sizeof(unsigned) - 2 * sizeof(unsigned);
+        unsigned recordEndOffset = 0, recordSize = 0;
+        std::memcpy(&recordEndOffset, pageBuffer + slotOffset, sizeof(unsigned));
+        std::memcpy(&recordSize, pageBuffer + slotOffset + sizeof(unsigned), sizeof(unsigned));
+
+        // Step 4: Validate Slot
+        if (recordEndOffset == 0 || recordSize == 0) {
+            free(pageBuffer);
+            return -1; // Slot is empty or invalid
+        }
+
+        // Step 5: Serialize the new record
+        char *serializedRecord = (char *)malloc(PAGE_SIZE); // Allocate memory for serialized record
+        if (serializedRecord == nullptr) {
+            free(pageBuffer);
+            return -1; // Memory allocation failure
+        }
+        unsigned newRecordSize = serializeRecord(recordDescriptor, data, serializedRecord);
+
+        // Calculate the current record start position
+        unsigned recordStartOffset = recordEndOffset - recordSize;
+        if (newRecordSize <= recordSize) {
+            // --- Case 1: New record is shorter ---
+            unsigned shiftSize = recordSize - newRecordSize;
+
+            // Shift records left to fill the space
+            unsigned remainingDataSize = recordEndOffset - recordStartOffset - newRecordSize;
+            if (remainingDataSize > 0) {
+                std::memmove(pageBuffer + recordStartOffset, pageBuffer + recordStartOffset + shiftSize, remainingDataSize);
+            }
+
+            // Copy the new record
+            std::memcpy(pageBuffer + recordStartOffset, serializedRecord, newRecordSize);
+
+            // Update the slot entry
+            std::memcpy(pageBuffer + slotOffset, &recordEndOffset, sizeof(unsigned));
+            std::memcpy(pageBuffer + slotOffset + sizeof(unsigned), &newRecordSize, sizeof(unsigned));
+
+            // Update metadata
+            freeSpace += shiftSize;
+            std::memcpy(pageBuffer + PAGE_SIZE - sizeof(unsigned), &freeSpace, sizeof(unsigned));
+
+        } else if (newRecordSize > recordSize && freeSpace >= (newRecordSize - recordSize)) {
+            // --- Case 2: New record is longer but fits on the page ---
+            unsigned shiftSize = newRecordSize - recordSize;
+
+            // Shift records right to make space for the new record
+            unsigned remainingDataSize = recordEndOffset - recordStartOffset;
+            if (remainingDataSize > 0) {
+                std::memmove(pageBuffer + recordStartOffset + shiftSize, pageBuffer + recordStartOffset, remainingDataSize);
+            }
+
+            // Copy the new record
+            std::memcpy(pageBuffer + recordStartOffset, serializedRecord, newRecordSize);
+
+            // Update the slot entry
+            recordEndOffset += shiftSize;
+            std::memcpy(pageBuffer + slotOffset, &recordEndOffset, sizeof(unsigned));
+            std::memcpy(pageBuffer + slotOffset + sizeof(unsigned), &newRecordSize, sizeof(unsigned));
+
+            // Update metadata
+            freeSpace -= shiftSize;
+            std::memcpy(pageBuffer + PAGE_SIZE - sizeof(unsigned), &freeSpace, sizeof(unsigned));
+
+        } else {
+            // --- Case 3: Not enough space, record migration required ---
+            free(serializedRecord);
+            free(pageBuffer);
+            return -1; // Not enough space for larger record
+        }
+
+        // Step 6: Write the updated page back to disk
+        if (fileHandle.writePage(rid.pageNum, pageBuffer) != 0) {
+            free(serializedRecord);
+            free(pageBuffer);
+            return -1; // Failed to write page
+        }
+
+        free(serializedRecord);
+        free(pageBuffer);
+        return 0;
     }
 
     RC RecordBasedFileManager::readAttribute(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
