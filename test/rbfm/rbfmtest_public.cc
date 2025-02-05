@@ -372,25 +372,22 @@ namespace PeterDBTesting {
         // update short record
         updateRecord(recordDescriptor, shortRID, midString);
 
+
         //read updated short record and verify its content
         readRecord(recordDescriptor, shortRID, midString);
-
         // insert two more records
         insertRecord(recordDescriptor, rid, longStr);
         insertRecord(recordDescriptor, rid, longStr);
 
         // read mid record and verify its content
         readRecord(recordDescriptor, midRID, midString);
-
         // update short record
         updateRecord(recordDescriptor, shortRID, longStr);
 
         // read the short record and verify its content
         readRecord(recordDescriptor, shortRID, longStr);
-
         // delete the short record
         rbfm.deleteRecord(fileHandle, recordDescriptor, shortRID);
-
         // verify the short record has been deleted
         ASSERT_NE(rbfm.readRecord(fileHandle, recordDescriptor, shortRID, outBuffer), success)
                                     << "Read a deleted record should not success.";
