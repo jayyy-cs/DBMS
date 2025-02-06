@@ -14,7 +14,7 @@ namespace PeterDB {
 
     // Attribute
     typedef enum {
-        TypeInt = 0, TypeReal, TypeVarChar
+        TypeInt = 0, TypeReal, TypeVarChar, TypeEnum
     } AttrType;
 
     typedef unsigned AttrLength;
@@ -27,7 +27,7 @@ namespace PeterDB {
 
     // Comparison Operator (NOT needed for part 1 of the project)
     typedef enum {
-        EQ_OP = 0, // no condition// =
+        EQ_OP = 0,  // =
         LT_OP,      // <
         LE_OP,      // <=
         GT_OP,      // >
@@ -54,16 +54,30 @@ namespace PeterDB {
 
     class RBFM_ScanIterator {
     public:
-        RBFM_ScanIterator() = default;;
-
-        ~RBFM_ScanIterator() = default;;
+        RBFM_ScanIterator() = default;
+        ~RBFM_ScanIterator() = default;
 
         // Never keep the results in the memory. When getNextRecord() is called,
         // a satisfying record needs to be fetched from the file.
         // "data" follows the same format as RecordBasedFileManager::insertRecord().
-        RC getNextRecord(RID &rid, void *data) { return RBFM_EOF; };
+        RC getNextRecord(RID &rid, void *data);
 
-        RC close() { return -1; };
+        RC close();
+        unsigned RBFM_ScanIterator::getNumberOfSlots(const char *pageBuffer);
+        char *RBFM_ScanIterator::getRecordAtSlot(const char *pageBuffer, unsigned slotNum);
+        bool RBFM_ScanIterator::satisfiesCondition(const char *record);
+        void RBFM_ScanIterator::projectAttributes(const char *record, void *data);
+
+        // Public members required for initialization
+        FileHandle *fileHandle;                      // Pointer to the file handle
+        std::vector<Attribute> recordDescriptor;     // Record descriptor for the table
+        std::vector<std::string> projectedAttributes; // List of attributes to project
+        int conditionAttrIndex;                      // Index of the condition attribute (-1 if none)
+        CompOp compOp;                               // Comparison operator for filtering
+        const void *value;                           // Value used for comparison
+        unsigned currentPageNum;                     // Current page number being scanned
+        unsigned currentSlotNum;                     // Current slot number in the page
+        void *pageBuffer;                            // Buffer for the current page
     };
 
     class RecordBasedFileManager {

@@ -617,14 +617,359 @@ namespace PeterDB {
 
     RC RecordBasedFileManager::readAttribute(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
                                              const RID &rid, const std::string &attributeName, void *data) {
-        return -1;
+        // Step 1: Read the specified page into a buffer
+        char *pageBuffer = (char *)malloc(PAGE_SIZE);
+        if (pageBuffer == nullptr) return -1; // Memory allocation failure
+        if (fileHandle.readPage(rid.pageNum, pageBuffer) != 0) {
+            free(pageBuffer);
+            return -1; // Failed to read page
+        }
+
+        // Step 2: Access the slot directory to retrieve the record's offset and size
+        unsigned slotOffset = PAGE_SIZE - rid.slotNum * 2 * sizeof(unsigned) - 2 * sizeof(unsigned);
+        unsigned recordEndOffset, recordSize;
+        memcpy(&recordEndOffset, pageBuffer + slotOffset, sizeof(unsigned));
+        memcpy(&recordSize, pageBuffer + slotOffset + sizeof(unsigned), sizeof(unsigned));
+
+        // Validate the slot
+        if (recordEndOffset == 0 || recordSize == 0) {
+            free(pageBuffer);
+            return -1; // Slot is empty or invalid
+        }
+
+        // Step 3: Handle tombstone (if applicable)
+        if (recordSize == 0xFFFFFFFF) { // Tombstone marker
+            RID newRID;
+            memcpy(&newRID.pageNum, pageBuffer + recordEndOffset - 8, sizeof(unsigned));
+            memcpy(&newRID.slotNum, pageBuffer + recordEndOffset - 4, sizeof(unsigned));
+            free(pageBuffer);
+            return readAttribute(fileHandle, recordDescriptor, newRID, attributeName, data);
+        }
+
+        // Step 4: Read the record
+        unsigned recordStartOffset = recordEndOffset - recordSize;
+        char *recordData = pageBuffer + recordStartOffset;
+
+        // Step 5: Locate the attribute in the record descriptor
+        int attrIndex = -1;
+        for (unsigned i = 0; i < recordDescriptor.size(); ++i) {
+            if (recordDescriptor[i].name == attributeName) {
+                attrIndex = i;
+                break;
+            }
+        }
+        if (attrIndex == -1) {
+            free(pageBuffer);
+            return -1; // Attribute not found
+        }
+
+        // Step 6: Parse the null indicator
+        unsigned nullIndicatorSize = ceil((double)recordDescriptor.size() / 8);
+        const char *nullIndicator = recordData;
+
+        // Check if the attribute is null
+        if (nullIndicator[attrIndex / 8] & (1 << (7 - (attrIndex % 8)))) {
+            char nullFlag = 1; // Null indicator for a single attribute
+            memcpy(data, &nullFlag, sizeof(char));
+            free(pageBuffer);
+            return 0; // Attribute is null
+        }
+
+        // Step 7: Locate the attribute's value
+        unsigned offset = nullIndicatorSize; // Start after null indicator
+        for (unsigned i = 0; i < attrIndex; ++i) {
+            if (!(nullIndicator[i / 8] & (1 << (7 - (i % 8))))) { // If not NULL
+                if (recordDescriptor[i].type == TypeInt || recordDescriptor[i].type == TypeReal) {
+                    offset += sizeof(int);
+                } else if (recordDescriptor[i].type == TypeVarChar) {
+                    unsigned varcharLength;
+                    memcpy(&varcharLength, recordData + offset, sizeof(unsigned));
+                    offset += sizeof(unsigned) + varcharLength;
+                }
+            }
+        }
+
+        // Step 8: Extract the attribute value
+        if (recordDescriptor[attrIndex].type == TypeInt || recordDescriptor[attrIndex].type == TypeReal) {
+            memcpy(data, recordData + offset, sizeof(int)); // Copy 4 bytes for INT/REAL
+        } else if (recordDescriptor[attrIndex].type == TypeVarChar) {
+            unsigned varcharLength;
+            memcpy(&varcharLength, recordData + offset, sizeof(unsigned)); // Get the length
+            offset += sizeof(unsigned);
+
+            // Copy the length and the string
+            memcpy(data, &varcharLength, sizeof(unsigned));
+            memcpy((char *)data + sizeof(unsigned), recordData + offset, varcharLength);
+        }
+
+        free(pageBuffer);
+        return 0;
     }
 
     RC RecordBasedFileManager::scan(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
                                     const std::string &conditionAttribute, const CompOp compOp, const void *value,
                                     const std::vector<std::string> &attributeNames,
                                     RBFM_ScanIterator &rbfm_ScanIterator) {
-        return -1;
+        // Step 1: Validate inputs
+        if (fileHandle.getNumberOfPages() == 0) {
+            return -1; // No pages to scan
+        }
+
+        // Step 2: Initialize the scan iterator
+        rbfm_ScanIterator.fileHandle = &fileHandle; // Assign the fileHandle to the iterator
+        rbfm_ScanIterator.recordDescriptor = recordDescriptor; // Copy the record descriptor into the iterator
+        rbfm_ScanIterator.projectedAttributes = attributeNames;// Set up the projected attributes
+
+        // Identify the condition attribute index
+        rbfm_ScanIterator.conditionAttrIndex = -1;
+        for (unsigned i = 0; i < recordDescriptor.size(); ++i) {
+            if (recordDescriptor[i].name == conditionAttribute) {
+                rbfm_ScanIterator.conditionAttrIndex = i;
+                break;
+            }
+        }
+
+        // If the condition attribute is not found and compOp is not NO_OP, return an error
+        if (rbfm_ScanIterator.conditionAttrIndex == -1 && compOp != NO_OP) {
+            return -1;
+        }
+
+        // Store the comparison operator and condition value
+        rbfm_ScanIterator.compOp = compOp;
+        rbfm_ScanIterator.value = value;
+
+        // Initialize the iterator's state
+        rbfm_ScanIterator.currentPageNum = 1; // Start at the first page
+        rbfm_ScanIterator.currentSlotNum = 1; // Start at the first slot
+
+        // Allocate memory for the page buffer
+        rbfm_ScanIterator.pageBuffer = malloc(PAGE_SIZE);
+        if (!rbfm_ScanIterator.pageBuffer) {
+            return -1; // Memory allocation failure
+        }
+
+        // Load the first page
+        if (fileHandle.readPage(rbfm_ScanIterator.currentPageNum, rbfm_ScanIterator.pageBuffer) != 0) {
+            free(rbfm_ScanIterator.pageBuffer);
+            rbfm_ScanIterator.pageBuffer = nullptr;
+            return -1; // Failed to read the first page
+        }
+
+        return 0;
+    }
+
+    RC RBFM_ScanIterator::getNextRecord(RID &rid, void *data) {
+        while (true) {
+            // Step 1: Check if all pages have been scanned
+            if (currentPageNum > fileHandle->getNumberOfPages()) {
+                return RBFM_EOF; // End of file
+            }
+
+            // Step 2: Load the page if necessary
+            if (!pageBuffer) {
+                pageBuffer = malloc(PAGE_SIZE);
+                if (!pageBuffer) return -1; // Memory allocation failure
+
+                if (fileHandle->readPage(currentPageNum, pageBuffer) != 0) {
+                    free(pageBuffer);
+                    pageBuffer = nullptr;
+                    return RBFM_EOF; // Unable to read the page
+                }
+            }
+
+            // Step 3: Iterate through the slots in the current page
+            unsigned numSlots = getNumberOfSlots(static_cast<char *>(pageBuffer));
+            while (currentSlotNum <= numSlots) {
+                // Get the record at the current slot
+                char *record = getRecordAtSlot(static_cast<char *>(pageBuffer), currentSlotNum);
+
+                // Check for tombstones or invalid slots
+                if (!record) {
+                    ++currentSlotNum;
+                    continue;
+                }
+
+                // Step 4: Check if the record satisfies the filter condition
+                if (satisfiesCondition(record)) {
+                    // Project the attributes and populate the output buffer
+                    projectAttributes(record, data);
+
+                    // Set the RID for the current record
+                    rid.pageNum = currentPageNum;
+                    rid.slotNum = currentSlotNum;
+
+                    ++currentSlotNum; // Move to the next slot
+                    return 0; // Success
+                }
+
+                ++currentSlotNum; // Move to the next slot
+            }
+
+            // Step 5: Move to the next page if all slots are processed
+            ++currentPageNum;
+            currentSlotNum = 1; // Reset slot number for the new page
+            free(pageBuffer);
+            pageBuffer = nullptr; // Clear the buffer for the next page
+        }
+    }
+
+    unsigned RBFM_ScanIterator::getNumberOfSlots(const char *pageBuffer) {
+        unsigned numSlots;
+        memcpy(&numSlots, pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), sizeof(unsigned));
+        return numSlots;
+    }
+
+    char *RBFM_ScanIterator::getRecordAtSlot(const char *pageBuffer, unsigned slotNum) {
+        // Calculate the offset of the slot entry in the slot directory
+        unsigned slotEntryOffset = PAGE_SIZE - (slotNum * 2 * sizeof(unsigned)) - 2 * sizeof(unsigned);
+
+        // Retrieve the `recordEndOffset` and `recordSize` from the slot directory
+        unsigned recordEndOffset, recordSize;
+        memcpy(&recordEndOffset, pageBuffer + slotEntryOffset, sizeof(unsigned));
+        memcpy(&recordSize, pageBuffer + slotEntryOffset + sizeof(unsigned), sizeof(unsigned));
+
+        // Check for tombstone (recordSize == 0xFFFFFFFF) or empty slot (recordEndOffset == 0)
+        if (recordSize == 0xFFFFFFFF || recordEndOffset == 0) {
+            return nullptr; // Skip tombstones or empty slots
+        }
+        unsigned recordStartOffset = recordEndOffset - recordSize;// Calculate the record's start offset
+        return const_cast<char *>(pageBuffer) + recordStartOffset; // Return the pointer to the record
+    }
+
+    bool RBFM_ScanIterator::satisfiesCondition(const char *record) {
+        if (conditionAttrIndex == -1 || compOp == NO_OP) {
+            return true; // No filtering condition, always satisfies
+        }
+
+        unsigned offset = 0;
+        // Null-indicator size and pointer
+        unsigned nullIndicatorSize = ceil((double)recordDescriptor.size() / 8);
+        const char *nullIndicator = record;
+
+        // Check if the condition attribute is NULL
+        if (nullIndicator[conditionAttrIndex / 8] & (1 << (7 - (conditionAttrIndex % 8)))) {
+            return false; // NULL values cannot satisfy any condition
+        }
+
+        offset += nullIndicatorSize;  // Move offset past the null-indicator
+
+        // Locate the condition attribute's value in the record
+        for (int i = 0; i < conditionAttrIndex; ++i) {
+            if (!(nullIndicator[i / 8] & (1 << (7 - (i % 8))))) { // If not NULL
+                if (recordDescriptor[i].type == TypeInt || recordDescriptor[i].type == TypeReal) {
+                    offset += sizeof(int);
+                } else if (recordDescriptor[i].type == TypeVarChar) {
+                    unsigned varcharLength;
+                    memcpy(&varcharLength, record + offset, sizeof(unsigned));
+                    offset += sizeof(unsigned) + varcharLength;
+                }
+            }
+        }
+
+        // Perform the comparison based on the attribute type
+        if (recordDescriptor[conditionAttrIndex].type == TypeInt) {
+            int actualValue;
+            memcpy(&actualValue, record + offset, sizeof(int));
+            int conditionValue = *(int *)value;
+
+            switch (compOp) {
+                case EQ_OP: return actualValue == conditionValue;
+                case LT_OP: return actualValue < conditionValue;
+                case LE_OP: return actualValue <= conditionValue;
+                case GT_OP: return actualValue > conditionValue;
+                case GE_OP: return actualValue >= conditionValue;
+                case NE_OP: return actualValue != conditionValue;
+                default: return false;
+            }
+        }
+        if (recordDescriptor[conditionAttrIndex].type == TypeReal) {
+            float actualValue;
+            memcpy(&actualValue, record + offset, sizeof(float));
+            float conditionValue = *(float *)value;
+
+            switch (compOp) {
+                case EQ_OP: return actualValue == conditionValue;
+                case LT_OP: return actualValue < conditionValue;
+                case LE_OP: return actualValue <= conditionValue;
+                case GT_OP: return actualValue > conditionValue;
+                case GE_OP: return actualValue >= conditionValue;
+                case NE_OP: return actualValue != conditionValue;
+                default: return false;
+            }
+        }
+        if (recordDescriptor[conditionAttrIndex].type == TypeVarChar) {
+            unsigned varcharLength;
+            memcpy(&varcharLength, record + offset, sizeof(unsigned));
+            std::string actualValue(record + offset + sizeof(unsigned), varcharLength);
+
+            unsigned conditionVarCharLength;
+            memcpy(&conditionVarCharLength, value, sizeof(unsigned));
+            std::string conditionValue((char *)value + sizeof(unsigned), conditionVarCharLength);
+
+            switch (compOp) {
+                case EQ_OP: return actualValue == conditionValue;
+                case LT_OP: return actualValue < conditionValue;
+                case LE_OP: return actualValue <= conditionValue;
+                case GT_OP: return actualValue > conditionValue;
+                case GE_OP: return actualValue >= conditionValue;
+                case NE_OP: return actualValue != conditionValue;
+                default: return false;
+            }
+        }
+
+        return false; // Fallback for unsupported types
+    }
+
+    void RBFM_ScanIterator::projectAttributes(const char *record, void *data) {
+        // Null-indicator sizes
+        int projectedNullIndicatorSize = ceil((double)projectedAttributes.size() / 8);
+        char *projectedNullIndicator = (char *)data;
+        memset(projectedNullIndicator, 0, projectedNullIndicatorSize); // Initialize null-indicator to 0
+
+        int recordNullIndicatorSize = ceil((double)recordDescriptor.size() / 8);
+        const char *recordNullIndicator = record;
+
+        unsigned recordOffset = recordNullIndicatorSize; // Start after null-indicator in the record
+        unsigned dataOffset = projectedNullIndicatorSize; // Start after null-indicator in the output data
+
+        // Iterate through each attribute in the projectedAttributes list
+        for (unsigned i = 0; i < projectedAttributes.size(); ++i) {
+            // Find the index of the attribute in the recordDescriptor
+            int attrIndex = -1;
+            for (unsigned j = 0; j < recordDescriptor.size(); ++j) {
+                if (recordDescriptor[j].name == projectedAttributes[i]) {
+                    attrIndex = j;
+                    break;
+                }
+            }
+
+            if (attrIndex == -1) {
+                continue; // Attribute not found, skip it
+            }
+
+            // Check if the attribute is NULL
+            if (recordNullIndicator[attrIndex / 8] & (1 << (7 - (attrIndex % 8)))) {
+                projectedNullIndicator[i / 8] |= (1 << (7 - (i % 8))); // Set the NULL bit
+                continue;
+            }
+
+            // Copy the attribute value
+            if (recordDescriptor[attrIndex].type == TypeInt || recordDescriptor[attrIndex].type == TypeReal) {
+                memcpy((char *)data + dataOffset, record + recordOffset, sizeof(int));
+                dataOffset += sizeof(int);
+                recordOffset += sizeof(int);
+            } else if (recordDescriptor[attrIndex].type == TypeVarChar) {
+                unsigned varcharLength;
+                memcpy(&varcharLength, record + recordOffset, sizeof(unsigned));
+                memcpy((char *)data + dataOffset, &varcharLength, sizeof(unsigned));
+                recordOffset += sizeof(unsigned);
+                dataOffset += sizeof(unsigned);
+
+                memcpy((char *)data + dataOffset, record + recordOffset, varcharLength);
+                dataOffset += varcharLength;
+                recordOffset += varcharLength;
+            }
+        }
     }
 
 } // namespace PeterDB
