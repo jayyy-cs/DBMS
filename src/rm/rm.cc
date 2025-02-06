@@ -1,6 +1,8 @@
 #include "src/include/rm.h"
 #include "src/include/rbfm.h"
 #include <cstring>
+#include <iostream>
+#include <ostream>
 
 namespace PeterDB {
     RelationManager &RelationManager::instance() {
@@ -18,15 +20,37 @@ namespace PeterDB {
 
     RC RelationManager::createCatalog() {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
-
         // Step 1: Check if the catalog already exists by creating the files
-        if (rbfm.createFile("Tables") != 0 || rbfm.createFile("Columns") != 0) {
-            return -1; // Catalog already exists or file creation error
+        // Create the Tables file
+        if (rbfm.createFile("Tables.bin") != 0) {
+            std::cerr << "Failed to create Tables.bin\n";
+            return -1;
         }
+
+        // Create the Columns file
+        if (rbfm.createFile("Columns.bin") != 0) {
+            std::cerr << "Failed to create Columns.bin\n";
+            rbfm.destroyFile("Tables.bin"); // Clean up Tables file
+            return -1;
+        }
+
         FileHandle tablesFileHandle, columnsFileHandle;
         // Step 2: Open the created files
-        if (rbfm.openFile("Tables", tablesFileHandle) != 0 || rbfm.openFile("Columns", columnsFileHandle) != 0) {
-            return -1; // Failed to open files
+        // Open the Tables file
+        if (rbfm.openFile("Tables.bin", tablesFileHandle) != 0) {
+            std::cerr << "Failed to open Tables.bin\n";
+            rbfm.destroyFile("Tables.bin");
+            rbfm.destroyFile("Columns.bin");
+            return -1;
+        }
+
+        // Open the Columns file
+        if (rbfm.openFile("Columns.bin", columnsFileHandle) != 0) {
+            std::cerr << "Failed to open Columns.bin\n";
+            rbfm.closeFile(tablesFileHandle);
+            rbfm.destroyFile("Tables.bin");
+            rbfm.destroyFile("Columns.bin");
+            return -1;
         }
 
         // Step 3: Define attributes for the `Tables` and `Columns` tables
@@ -59,15 +83,18 @@ namespace PeterDB {
         memcpy((char *)tablesData + offset, "Tables", nameLength); // name: Tables
         offset += nameLength;
 
-        unsigned fileNameLength = strlen("Tables.bin");
+        unsigned fileNameLength = strlen("Tables");
         memcpy((char *)tablesData + offset, &fileNameLength, sizeof(unsigned));
         offset += sizeof(unsigned);
-        memcpy((char *)tablesData + offset, "Tables.bin", fileNameLength); // fileName: Tables.bin
+        memcpy((char *)tablesData + offset, "Tables", fileNameLength); // fileName: Tables
 
         if (rbfm.insertRecord(tablesFileHandle, tablesAttributes, tablesData, rid) != 0) {
+            std::cout << "Failed here 33333333333333333333333333333333333" << std::endl;
             free(tablesData);
             rbfm.closeFile(tablesFileHandle);
             rbfm.closeFile(columnsFileHandle);
+            rbfm.destroyFile("Tables.bin");
+            rbfm.destroyFile("Columns.bin");
             return -1;
         }
 
@@ -83,15 +110,18 @@ namespace PeterDB {
         memcpy((char *)tablesData + offset, "Columns", nameLength); // name: Columns
         offset += nameLength;
 
-        fileNameLength = strlen("Columns.bin");
+        fileNameLength = strlen("Columns");
         memcpy((char *)tablesData + offset, &fileNameLength, sizeof(unsigned));
         offset += sizeof(unsigned);
-        memcpy((char *)tablesData + offset, "Columns.bin", fileNameLength); // fileName: Columns.bin
+        memcpy((char *)tablesData + offset, "Columns", fileNameLength); // fileName: Columns
 
         if (rbfm.insertRecord(tablesFileHandle, tablesAttributes, tablesData, rid) != 0) {
+            std::cout << "Failed here 444444444444444444444444444444" << std::endl;
             free(tablesData);
             rbfm.closeFile(tablesFileHandle);
             rbfm.closeFile(columnsFileHandle);
+            rbfm.destroyFile("Tables.bin");
+            rbfm.destroyFile("Columns.bin");
             return -1;
         }
 
@@ -130,9 +160,12 @@ namespace PeterDB {
             offset += sizeof(int);
 
             if (rbfm.insertRecord(columnsFileHandle, columnsAttributes, columnsData, rid) != 0) {
+                std::cout << "Failed here 555555555555555555555555555555" << std::endl;
                 free(columnsData);
                 rbfm.closeFile(tablesFileHandle);
                 rbfm.closeFile(columnsFileHandle);
+                rbfm.destroyFile("Tables.bin");
+                rbfm.destroyFile("Columns.bin");
                 return -1;
             }
         }
@@ -164,9 +197,12 @@ namespace PeterDB {
             offset += sizeof(int);
 
             if (rbfm.insertRecord(columnsFileHandle, columnsAttributes, columnsData, rid) != 0) {
+                std::cout << "Failed here 6666666666666666666666666666666" << std::endl;
                 free(columnsData);
                 rbfm.closeFile(tablesFileHandle);
                 rbfm.closeFile(columnsFileHandle);
+                rbfm.destroyFile("Tables.bin");
+                rbfm.destroyFile("Columns.bin");
                 return -1;
             }
         }
@@ -183,12 +219,12 @@ namespace PeterDB {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
 
         // Attempt to destroy the "Tables" catalog file
-        if (rbfm.destroyFile("Tables.bin") != 0) {
+        if (rbfm.destroyFile("Tables") != 0) {
             return -1;
         }
 
         // Attempt to destroy the "Columns" catalog file
-        if (rbfm.destroyFile("Columns.bin") != 0) {
+        if (rbfm.destroyFile("Columns") != 0) {
             return -1;
         }
 

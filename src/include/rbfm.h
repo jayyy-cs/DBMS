@@ -63,10 +63,10 @@ namespace PeterDB {
         RC getNextRecord(RID &rid, void *data);
 
         RC close();
-        unsigned RBFM_ScanIterator::getNumberOfSlots(const char *pageBuffer);
-        char *RBFM_ScanIterator::getRecordAtSlot(const char *pageBuffer, unsigned slotNum);
-        bool RBFM_ScanIterator::satisfiesCondition(const char *record);
-        void RBFM_ScanIterator::projectAttributes(const char *record, void *data);
+        unsigned getNumberOfSlots(const char *pageBuffer);
+        char *getRecordAtSlot(const char *pageBuffer, unsigned slotNum);
+        bool satisfiesCondition(const char *record);
+        void projectAttributes(const char *record, void *data);
 
         // Public members required for initialization
         FileHandle *fileHandle;                      // Pointer to the file handle
