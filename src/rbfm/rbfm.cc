@@ -710,11 +710,6 @@ namespace PeterDB {
                                     const std::string &conditionAttribute, const CompOp compOp, const void *value,
                                     const std::vector<std::string> &attributeNames,
                                     RBFM_ScanIterator &rbfm_ScanIterator) {
-        // Step 1: Validate inputs
-        if (fileHandle.getNumberOfPages() == 0) {
-            std::cerr << "No pages to scan" << std::endl;
-            return -1; // No pages to scan
-        }
 
         // Step 2: Initialize the scan iterator
         rbfm_ScanIterator.fileHandle = &fileHandle; // Assign the fileHandle to the iterator
@@ -747,7 +742,7 @@ namespace PeterDB {
         // Allocate memory for the page buffer
         rbfm_ScanIterator.pageBuffer = malloc(PAGE_SIZE);
         if (!rbfm_ScanIterator.pageBuffer) {
-            std::cerr << "Memory allocation failure" << std::endl;
+            std::cout << "Memory allocation failure" << std::endl;
             return -1;
         }
 
@@ -755,7 +750,7 @@ namespace PeterDB {
         if (fileHandle.readPage(rbfm_ScanIterator.currentPageNum, rbfm_ScanIterator.pageBuffer) != 0) {
             free(rbfm_ScanIterator.pageBuffer);
             rbfm_ScanIterator.pageBuffer = nullptr;
-            std::cerr << "Failed to read the first page" << std::endl;
+            std::cout << "Failed to read the first page" << std::endl;
             return -1;
         }
 
@@ -792,7 +787,6 @@ namespace PeterDB {
                     ++currentSlotNum;
                     continue;
                 }
-
                 // Step 4: Check if the record satisfies the filter condition
                 if (satisfiesCondition(record)) {
                     // Project the attributes and populate the output buffer
@@ -844,32 +838,33 @@ namespace PeterDB {
         if (conditionAttrIndex == -1 || compOp == NO_OP) {
             return true; // No filtering condition, always satisfies
         }
-
-        unsigned offset = 0;
         // Null-indicator size and pointer
         unsigned nullIndicatorSize = ceil((double)recordDescriptor.size() / 8);
         const char *nullIndicator = record;
-
-        // Check if the condition attribute is NULL
+        //  1. Check if the condition attribute is NULL
         if (nullIndicator[conditionAttrIndex / 8] & (1 << (7 - (conditionAttrIndex % 8)))) {
             return false; // NULL values cannot satisfy any condition
         }
-
-        offset += nullIndicatorSize;  // Move offset past the null-indicator
+        unsigned offset = nullIndicatorSize; // Move offset past the null-indicator
 
         // Locate the condition attribute's value in the record
         for (int i = 0; i < conditionAttrIndex; ++i) {
             if (!(nullIndicator[i / 8] & (1 << (7 - (i % 8))))) { // If not NULL
-                if (recordDescriptor[i].type == TypeInt || recordDescriptor[i].type == TypeReal) {
+                if (recordDescriptor[i].type == TypeInt || recordDescriptor[i].type == TypeReal || recordDescriptor[i].type == TypeEnum) {
                     offset += sizeof(int);
                 } else if (recordDescriptor[i].type == TypeVarChar) {
                     unsigned varcharLength;
                     memcpy(&varcharLength, record + offset, sizeof(unsigned));
+
+                    // 🔹 Validate the varchar length before using it
+                    if (varcharLength > PAGE_SIZE - offset) {
+                        return false; // Prevents out-of-bounds read
+                    }
+
                     offset += sizeof(unsigned) + varcharLength;
                 }
             }
         }
-
         // Perform the comparison based on the attribute type
         if (recordDescriptor[conditionAttrIndex].type == TypeInt) {
             int actualValue;
@@ -901,11 +896,25 @@ namespace PeterDB {
                 default: return false;
             }
         }
+        if (recordDescriptor[conditionAttrIndex].type == TypeEnum) {
+            int actualValue;
+            memcpy(&actualValue, record + offset, sizeof(int));
+            int conditionValue = *(int *)value;
+
+            switch (compOp) {
+                case EQ_OP: return actualValue == conditionValue;
+                case LT_OP: return actualValue < conditionValue;
+                case LE_OP: return actualValue <= conditionValue;
+                case GT_OP: return actualValue > conditionValue;
+                case GE_OP: return actualValue >= conditionValue;
+                case NE_OP: return actualValue != conditionValue;
+                default: return false;
+            }
+        }
         if (recordDescriptor[conditionAttrIndex].type == TypeVarChar) {
             unsigned varcharLength;
             memcpy(&varcharLength, record + offset, sizeof(unsigned));
             std::string actualValue(record + offset + sizeof(unsigned), varcharLength);
-
             unsigned conditionVarCharLength;
             memcpy(&conditionVarCharLength, value, sizeof(unsigned));
             std::string conditionValue((char *)value + sizeof(unsigned), conditionVarCharLength);
@@ -929,11 +938,10 @@ namespace PeterDB {
         unsigned projectedNullIndicatorSize = ceil((double)projectedAttributes.size() / 8);
         char *projectedNullIndicator = (char *)data;
         memset(projectedNullIndicator, 0, projectedNullIndicatorSize); // Initialize null-indicator to 0
-
+;
         unsigned recordNullIndicatorSize = ceil((double)recordDescriptor.size() / 8);
         const char *recordNullIndicator = record;
 
-        unsigned recordOffset = recordNullIndicatorSize; // Start after null-indicator in the record
         unsigned dataOffset = projectedNullIndicatorSize; // Start after null-indicator in the output data
 
         // Iterate through each attribute in the projectedAttributes list
@@ -941,7 +949,7 @@ namespace PeterDB {
             // Find the index of the attribute in the recordDescriptor
             int attrIndex = -1;
 
-            recordOffset = recordNullIndicatorSize;
+            unsigned recordOffset = recordNullIndicatorSize;
 
             for (unsigned j = 0; j < recordDescriptor.size(); ++j) {
                 if (recordDescriptor[j].name == projectedAttributes[i]) {
@@ -999,7 +1007,7 @@ namespace PeterDB {
         conditionAttrIndex = -1;
         compOp = NO_OP;
         value = nullptr;
-        currentPageNum = 1;
+        currentPageNum = 0;
         currentSlotNum = 1;
         return 0;
     }

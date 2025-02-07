@@ -150,7 +150,7 @@ namespace PeterDB {
         // Step 2: Open the created files
         // Open the Tables file
         if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
-            std::cerr << "Failed to open Tables file\n";
+            std::cerr << "createCatalog Failed to open Tables file\n";
             rbfm.destroyFile("Tables");
             rbfm.destroyFile("Columns");
             return -1;
@@ -164,13 +164,12 @@ namespace PeterDB {
             rbfm.destroyFile("Columns");
             return -1;
         }
-        // Step 3: Define fileDescriptor for the `Tables` and `Columns` tables
 
-        // Step 4: Insert records into the "Tables" table
+        // Step 3: Insert records into the "Tables" table
         insertTablesCatalog(tablesFileHandle, tablesAttributes, 1, "Tables", "Tables");
         insertTablesCatalog(tablesFileHandle, tablesAttributes, 2, "Columns", "Columns");
 
-        // Step 5: Insert records into the "Columns" table
+        // Step 4: Insert records into the "Columns" table
         insertColumnsCatalog(columnsFileHandle, columnsAttributes, 1, "table-id", TypeInt, 1);
         insertColumnsCatalog(columnsFileHandle, columnsAttributes, 1, "table-name", TypeVarChar, 2);
         insertColumnsCatalog(columnsFileHandle, columnsAttributes, 1, "file-name", TypeVarChar, 3);
@@ -179,14 +178,14 @@ namespace PeterDB {
         insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-type", TypeEnum, 3);
         insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-position", TypeInt, 4);
 
+        rbfm.closeFile(tablesFileHandle);
+        rbfm.closeFile(columnsFileHandle);
         return 0;
     }
 
     RC RelationManager::deleteCatalog() {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
 
-        rbfm.closeFile(tablesFileHandle);
-        rbfm.closeFile(columnsFileHandle);
         // Attempt to destroy the "Tables" catalog file
         if (rbfm.destroyFile("Tables") != 0) {
             return -1;
@@ -202,9 +201,9 @@ namespace PeterDB {
 
     RC RelationManager::createTable(const std::string &tableName, const std::vector<Attribute> &attrs) {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+
         // Step 1: Open the "Tables" table
         if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
-            std::cerr << "Failed to open Tables file\n" << std::endl;
             return -1;
         }
 
@@ -213,10 +212,10 @@ namespace PeterDB {
         std::vector<std::string> projectedAttributes = {"table-id"};
         int maxTableId = 0;
 
-        // Scan for all records in the "Tables" table (NO_OP condition)
         if (scan("Tables", "", NO_OP, nullptr, projectedAttributes, rmScanIterator) != 0) {
+            std::cerr << "[DEBUG] Failed to scan 'Tables' table" << std::endl;
             rbfm.closeFile(tablesFileHandle);
-            return -1; // Failed to scan "Tables"
+            return -1;
         }
 
         RID rid;
@@ -229,14 +228,13 @@ namespace PeterDB {
             maxTableId = std::max(maxTableId, tableId);
         }
         rmScanIterator.close();
-
         int newTableId = maxTableId + 1;
+
         // Step 3: Insert a record into the "Tables" table
         char tableRecord[PAGE_SIZE];
         int nullIndicatorSize = 1; // Single-byte null indicator for 3 fields
         char nullIndicator[1] = {0}; // No NULL fields
 
-        // Serialize the record: table-id, table-name, file-name
         unsigned offset = 0;
         memcpy(tableRecord + offset, nullIndicator, nullIndicatorSize);
         offset += nullIndicatorSize;
@@ -260,18 +258,12 @@ namespace PeterDB {
 
         if (rbfm.insertRecord(tablesFileHandle, tablesAttributes, tableRecord, rid) != 0) {
             rbfm.closeFile(tablesFileHandle);
-            return -1; // Failed to insert into "Tables"
+            return -1;
         }
 
         rbfm.closeFile(tablesFileHandle);
 
-        // Step 4: Open the "Columns" table
-        if (rbfm.openFile("Columns", columnsFileHandle) != 0) {
-            std::cerr << "Failed to open Columns file\n";
-            return -1;
-        }
-
-        // Step 5: Insert records into the "Columns" table for each attribute
+        // Step 4: Insert records into the "Columns" table for each attribute
         for (unsigned i = 0; i < attrs.size(); ++i) {
             char columnRecord[PAGE_SIZE];
             char columnNullIndicator[1] = {0}; // No NULL fields
@@ -302,15 +294,14 @@ namespace PeterDB {
 
             if (rbfm.insertRecord(columnsFileHandle, columnsAttributes, columnRecord, rid) != 0) {
                 rbfm.closeFile(columnsFileHandle);
-                return -1; // Failed to insert into "Columns"
+                return -1;
             }
         }
 
         rbfm.closeFile(columnsFileHandle);
 
-        // Step 6: Create the actual file for the new table
+        // Create the actual file for the new table
         if (rbfm.createFile(tableName) != 0) {
-            std::cerr << "Failed to create the actual RBF file for table: " << tableName << "\n";
             return -1;
         }
 
@@ -322,33 +313,36 @@ namespace PeterDB {
 
         // Step 1: Open the "Tables" table
         if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
-            std::cerr << "Failed to open Tables file\n";
             return -1;
         }
 
-        // Step 2: Scan the "Tables" table to find the table-id, file-name, and RID
+        // Step 2: Scan the "Tables" table for the tableName
         RM_ScanIterator rmScanIterator;
         std::vector<std::string> projectedAttributes = {"table-id", "file-name"};
-        if (scan("Tables", "table-name", EQ_OP, tableName.c_str(), projectedAttributes, rmScanIterator) != 0) {
-            rbfm.closeFile(tablesFileHandle);
-            return -1; // Failed to scan "Tables"
-        }
+        // Serialize the value param for scan()
+        unsigned tableNameLength = tableName.length();
+        char *value = (char *)malloc(sizeof(unsigned) + tableNameLength);
+        memcpy(value, &tableNameLength, sizeof(unsigned)); // Store length
+        memcpy(value + sizeof(unsigned), tableName.c_str(), tableNameLength); // Store actual string
 
-        // Step 3: Retrieve the record and its RID
-        RID tablesTableRid;
+        if (scan("Tables", "table-name", EQ_OP, value, projectedAttributes, rmScanIterator) != 0) {
+            std::cerr << "[DEBUG] Failed to scan 'Tables' table" << std::endl;
+            rbfm.closeFile(tablesFileHandle);
+            return -1;
+        }
+        RID rid;
         char data[PAGE_SIZE];
-        int tableId = -1;
+        int tableId;
         std::string fileName;
 
-        if (rmScanIterator.getNextTuple(tablesTableRid, data) == RM_EOF) {
+        if (rmScanIterator.getNextTuple(rid, data) == RM_EOF) {
             rmScanIterator.close();
             rbfm.closeFile(tablesFileHandle);
             return -1; // Table not found
         }
 
-        // Extract table-id and file-name from the record
-        int nullIndicatorSize = 1; // Assuming no NULL values
-        unsigned offset = nullIndicatorSize;
+        // Extract tableId and fileName from the record
+        int offset = 1; // Null-indicator size
         memcpy(&tableId, data + offset, sizeof(int));
         offset += sizeof(int);
 
@@ -356,126 +350,58 @@ namespace PeterDB {
         memcpy(&fileNameLength, data + offset, sizeof(unsigned));
         offset += sizeof(unsigned);
 
-        fileName = std::string(data + offset, fileNameLength);
-
-        // Step 4: Delete the record from the "Tables" table
-        if (rbfm.deleteRecord(tablesFileHandle, tablesAttributes, tablesTableRid) != 0) {
-            rmScanIterator.close();
-            rbfm.closeFile(tablesFileHandle);
-            return -1; // Failed to delete record
-        }
+        fileName.resize(fileNameLength);
+        memcpy(&fileName[0], data + offset, fileNameLength);
 
         rmScanIterator.close();
+
+        // Step 3: Delete record from "Tables" table
+        if (rbfm.deleteRecord(tablesFileHandle, tablesAttributes, rid) != 0) {
+            rbfm.closeFile(tablesFileHandle);
+            return -1;
+        }
+        // Step 4: Close "Tables" table
         rbfm.closeFile(tablesFileHandle);
 
-        // Step 4: Open the "Columns" table
+
+        // Step 5: Open "Columns" table
         if (rbfm.openFile("Columns", columnsFileHandle) != 0) {
-            std::cerr << "Failed to open Columns file\n" << std::endl;
+            std::cerr << "[DEBUG] Failed to open 'Columns' table" << std::endl;
             return -1;
         }
 
-        // Step 5: Scan the "Columns" table for the matching table-id
-        if (scan("Columns", "table-id", EQ_OP, &tableId, {"table-id"}, rmScanIterator) != 0) {
+        // Step 6: Scan "Columns" table for table-id
+        RM_ScanIterator columnScanIterator;
+        std::vector<std::string> columnProjectedAttributes = {"table-id"};
+        if (scan("Columns", "table-id", EQ_OP, &tableId, columnProjectedAttributes, columnScanIterator) != 0) {
             rbfm.closeFile(columnsFileHandle);
-            return -1; // Failed to scan "Columns"
+            return -1;
         }
 
-        RID columnsTableRid;
-        // Step 6: Delete each record from the "Columns" table
-        while (rmScanIterator.getNextTuple(columnsTableRid, data) != RM_EOF) {
-            if (rbfm.deleteRecord(columnsFileHandle, columnsAttributes, columnsTableRid) != 0) {
-                rmScanIterator.close();
+        // Step 7: Delete all records in "Columns" with matching table-id
+        while (columnScanIterator.getNextTuple(rid, data) != RM_EOF) {
+            if (rbfm.deleteRecord(columnsFileHandle, columnsAttributes, rid) != 0) {
+                columnScanIterator.close();
                 rbfm.closeFile(columnsFileHandle);
                 return -1;
             }
         }
-        rmScanIterator.close();
+
+        columnScanIterator.close();
+
+        // Step 8: Close "Columns" table
         rbfm.closeFile(columnsFileHandle);
 
-        // Step 7: Delete the RBF file for the table
+        // Step 9: Delete the actual file
         if (rbfm.destroyFile(fileName) != 0) {
-            std::cerr << "Failed to delete file: " << fileName << std::endl;
             return -1;
         }
 
-        return 0;
+        return 0; // Success
     }
 
     RC RelationManager::getAttributes(const std::string &tableName, std::vector<Attribute> &attrs) {
-        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
-
-        // Step 1: Find the table-id in the Tables table
-        RM_ScanIterator rmScanIterator;
-        std::vector<std::string> projectedTablesAttrs = {"table-id"}; // Only need the "table-id"
-        int tableId = -1;
-
-        // Scan the Tables table to find the table-id for the given tableName
-        RC rc = scan("Tables", "table-name", EQ_OP, tableName.c_str(), projectedTablesAttrs, rmScanIterator);
-        if (rc != 0) {
-            return -1;
-        }
-
-        RID rid;
-        char data[PAGE_SIZE];
-        if (rmScanIterator.getNextTuple(rid, data) != RM_EOF) {
-            std::cout << "getAttributes Tables table-id found!!!!!!!" << std::endl;
-            // Extract the table-id from the result
-            int nullIndicatorSize = 1; // Null-indicator size for the "table-id"
-            memcpy(&tableId, data + nullIndicatorSize, sizeof(int));
-        }
-        rmScanIterator.close();
-
-        if (tableId == -1) {
-            std::cout << "getAttributes Tables table-id NOT found!!!!!!!" << std::endl;
-            return -1; // Table not found
-        }
-
-        // Step 2: Scan the Columns table for attributes with matching table-id
-        std::vector<std::string> projectedColumnsAttrs = {"column-name", "column-type", "column-position"};
-        rc = scan("Columns", "table-id", EQ_OP, &tableId, projectedColumnsAttrs, rmScanIterator);
-        if (rc != 0) {
-            return -1; // Failed to scan the Columns table
-        }
-
-        // Step 3: Extract attributes from the Columns table
-        attrs.clear();
-        while (rmScanIterator.getNextTuple(rid, data) != RM_EOF) {
-            int nullIndicatorSize = 1; // Null-indicator size for the Columns attributes
-            unsigned offset = nullIndicatorSize;
-
-            // Extract column-name
-            unsigned varcharLength;
-            memcpy(&varcharLength, data + offset, sizeof(unsigned));
-            offset += sizeof(unsigned);
-            std::string columnName(data + offset, varcharLength);
-            offset += varcharLength;
-
-            // Extract column-type
-            AttrType columnType;
-            memcpy(&columnType, data + offset, sizeof(unsigned));
-            offset += sizeof(unsigned);
-
-            // Extract column-position
-            int columnPosition;
-            memcpy(&columnPosition, data + offset, sizeof(int));
-
-
-            unsigned columnLength;
-            if (columnType == TypeVarChar) {
-                columnLength = varcharLength;
-            } else {
-                columnLength = sizeof(unsigned);
-            }
-            // Construct the Attribute structure and push it into the vector
-            Attribute attr;
-            attr.name = columnName;
-            attr.type = columnType;
-            attr.length = columnLength;
-            attrs.push_back(attr);
-        }
-        rmScanIterator.close();
-
-        return 0;
+        return -1;
     }
 
     RC RelationManager::insertTuple(const std::string &tableName, const void *data, RID &rid) {
@@ -540,8 +466,7 @@ namespace PeterDB {
     RM_ScanIterator::~RM_ScanIterator() = default;
 
     RC RM_ScanIterator::getNextTuple(RID &rid, void *data) {
-        RC rc = rbfmScanIterator.getNextRecord(rid, data);
-        return rc;
+        return rbfmScanIterator.getNextRecord(rid, data);;
     }
 
     RC RM_ScanIterator::close() {

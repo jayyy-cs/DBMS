@@ -10,7 +10,6 @@ namespace PeterDBTesting {
         // 4. Scan for Records with age = 25
         // 5. Close Record-Based File
         // 6. Destroy Record-Based File
-        rbfm.destroyFile("scan_test_file");
 
         PeterDB::RID rid;
         size_t recordSize = 0;

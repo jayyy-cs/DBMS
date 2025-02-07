@@ -51,6 +51,44 @@ namespace PeterDBTesting {
 
 
     }
+
+    TEST_F(RM_Catalog_Test, simple_create) {
+        // Try to delete the System Catalog.
+        // If this is the first time, it will generate an error. It's OK and we will ignore that.
+        rm.deleteCatalog();
+
+        std::string tableName = "should_not_be_created";
+        // Delete the actual file
+        remove(tableName.c_str());
+
+        // Create a table should not succeed without Catalog
+        std::vector<PeterDB::Attribute> table_attrs = parseDDL(
+                "CREATE TABLE " + tableName + " (field1 INT, field2 REAL, field3 VARCHAR(20), field4 VARCHAR(90))");
+        ASSERT_NE(rm.createTable(tableName, table_attrs), success)
+                                    << "Create table " << tableName << " should not succeed.";
+        ASSERT_FALSE(fileExists(tableName)) << "Table " << tableName << " file should not exist now.";
+
+        // Create Catalog
+        std::cout << "BEFORE createCatalog() called!!!!! " << std::endl;
+        ASSERT_EQ(rm.createCatalog(), success) << "Creating the Catalog should succeed.";
+        std::cout << "AFTER createCatalog() called!!!!! " << std::endl;
+
+        tableName = "rm_test_table_1";
+
+        table_attrs = parseDDL(
+                "CREATE TABLE " + tableName + " (emp_name VARCHAR(40), age INT, height REAL, salary REAL))");
+        // Delete the actual file
+        remove(tableName.c_str());
+        // Create a table
+        ASSERT_EQ(rm.createTable(tableName, table_attrs), success)
+                                    << "Create table " << tableName << " should succeed.";
+
+        ASSERT_TRUE(fileExists(tableName)) << "Table " << tableName << " file should exist now.";
+
+        ASSERT_EQ(rm.deleteTable(tableName), success) << "Delete table " << tableName << " should succeed.";
+        ASSERT_FALSE(fileExists(tableName)) << "Table " << tableName << " file should not exist now.";
+    }
+
     TEST_F(RM_Catalog_Test, create_and_delete_tables) {
 
         // Try to delete the System Catalog.
