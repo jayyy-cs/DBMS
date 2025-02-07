@@ -712,6 +712,7 @@ namespace PeterDB {
                                     RBFM_ScanIterator &rbfm_ScanIterator) {
         // Step 1: Validate inputs
         if (fileHandle.getNumberOfPages() == 0) {
+            std::cerr << "No pages to scan" << std::endl;
             return -1; // No pages to scan
         }
 
@@ -731,6 +732,7 @@ namespace PeterDB {
 
         // If the condition attribute is not found and compOp is not NO_OP, return an error
         if (rbfm_ScanIterator.conditionAttrIndex == -1 && compOp != NO_OP) {
+            std::cerr << "condition attribute is not found and compOp is not NO_OP" << std::endl;
             return -1;
         }
 
@@ -739,20 +741,22 @@ namespace PeterDB {
         rbfm_ScanIterator.value = value;
 
         // Initialize the iterator's state
-        rbfm_ScanIterator.currentPageNum = 1; // Start at the first page
+        rbfm_ScanIterator.currentPageNum = 0; // Start at the first page
         rbfm_ScanIterator.currentSlotNum = 1; // Start at the first slot
 
         // Allocate memory for the page buffer
         rbfm_ScanIterator.pageBuffer = malloc(PAGE_SIZE);
         if (!rbfm_ScanIterator.pageBuffer) {
-            return -1; // Memory allocation failure
+            std::cerr << "Memory allocation failure" << std::endl;
+            return -1;
         }
 
         // Load the first page
         if (fileHandle.readPage(rbfm_ScanIterator.currentPageNum, rbfm_ScanIterator.pageBuffer) != 0) {
             free(rbfm_ScanIterator.pageBuffer);
             rbfm_ScanIterator.pageBuffer = nullptr;
-            return -1; // Failed to read the first page
+            std::cerr << "Failed to read the first page" << std::endl;
+            return -1;
         }
 
         return 0;
@@ -922,11 +926,11 @@ namespace PeterDB {
 
     void RBFM_ScanIterator::projectAttributes(const char *record, void *data) {
         // Null-indicator sizes
-        int projectedNullIndicatorSize = ceil((double)projectedAttributes.size() / 8);
+        unsigned projectedNullIndicatorSize = ceil((double)projectedAttributes.size() / 8);
         char *projectedNullIndicator = (char *)data;
         memset(projectedNullIndicator, 0, projectedNullIndicatorSize); // Initialize null-indicator to 0
 
-        int recordNullIndicatorSize = ceil((double)recordDescriptor.size() / 8);
+        unsigned recordNullIndicatorSize = ceil((double)recordDescriptor.size() / 8);
         const char *recordNullIndicator = record;
 
         unsigned recordOffset = recordNullIndicatorSize; // Start after null-indicator in the record
@@ -936,10 +940,21 @@ namespace PeterDB {
         for (unsigned i = 0; i < projectedAttributes.size(); ++i) {
             // Find the index of the attribute in the recordDescriptor
             int attrIndex = -1;
+
+            recordOffset = recordNullIndicatorSize;
+
             for (unsigned j = 0; j < recordDescriptor.size(); ++j) {
                 if (recordDescriptor[j].name == projectedAttributes[i]) {
                     attrIndex = j;
                     break;
+                }
+
+                if (recordDescriptor[j].type == TypeInt || recordDescriptor[j].type == TypeReal || recordDescriptor[j].type == TypeEnum) {
+                    recordOffset += sizeof(int);
+                } else if (recordDescriptor[j].type == TypeVarChar) {
+                    unsigned varcharLength;
+                    memcpy(&varcharLength, record + recordOffset, sizeof(unsigned));
+                    recordOffset += sizeof(unsigned) + varcharLength;
                 }
             }
 
@@ -949,15 +964,16 @@ namespace PeterDB {
 
             // Check if the attribute is NULL
             if (recordNullIndicator[attrIndex / 8] & (1 << (7 - (attrIndex % 8)))) {
-                projectedNullIndicator[i / 8] |= (1 << (7 - (i % 8))); // Set the NULL bit
+                // Mark the NULL bit in the projectedNullIndicator
+                projectedNullIndicator[i / 8] |= (1 << (7 - (i % 8)));
                 continue;
             }
 
-            // Copy the attribute value
-            if (recordDescriptor[attrIndex].type == TypeInt || recordDescriptor[attrIndex].type == TypeReal) {
+
+            // Copy the attribute value into the output buffer
+            if (recordDescriptor[attrIndex].type == TypeInt || recordDescriptor[attrIndex].type == TypeReal || recordDescriptor[attrIndex].type == TypeEnum) {
                 memcpy((char *)data + dataOffset, record + recordOffset, sizeof(int));
                 dataOffset += sizeof(int);
-                recordOffset += sizeof(int);
             } else if (recordDescriptor[attrIndex].type == TypeVarChar) {
                 unsigned varcharLength;
                 memcpy(&varcharLength, record + recordOffset, sizeof(unsigned));
@@ -967,9 +983,25 @@ namespace PeterDB {
 
                 memcpy((char *)data + dataOffset, record + recordOffset, varcharLength);
                 dataOffset += varcharLength;
-                recordOffset += varcharLength;
             }
         }
+    }
+
+    RC RBFM_ScanIterator::close() {
+        if (pageBuffer) {
+            free(pageBuffer);
+            pageBuffer = nullptr;
+        }
+
+        fileHandle = nullptr;
+        recordDescriptor.clear();
+        projectedAttributes.clear();
+        conditionAttrIndex = -1;
+        compOp = NO_OP;
+        value = nullptr;
+        currentPageNum = 1;
+        currentSlotNum = 1;
+        return 0;
     }
 
 } // namespace PeterDB

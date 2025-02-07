@@ -2,6 +2,74 @@
 #include "test/utils/rbfm_test_utils.h"
 
 namespace PeterDBTesting {
+    TEST_F(RBFM_Test, scan_test) {
+         // Functions tested
+        // 1. Create Record-Based File
+        // 2. Open Record-Based File
+        // 3. Insert Records
+        // 4. Scan for Records with age = 25
+        // 5. Close Record-Based File
+        // 6. Destroy Record-Based File
+        rbfm.destroyFile("scan_test_file");
+
+        PeterDB::RID rid;
+        size_t recordSize = 0;
+        inBuffer = malloc(100);
+        outBuffer = malloc(100);
+
+        std::vector<PeterDB::Attribute> recordDescriptor;
+        createRecordDescriptor(recordDescriptor);
+
+        // Initialize a NULL field indicator
+        nullsIndicator = initializeNullFieldsIndicator(recordDescriptor);
+
+        // Step 1: Create and Open RBF file
+        std::string fileName = "scan_test_file";
+        ASSERT_EQ(rbfm.createFile(fileName), success) << "Creating the file should succeed.";
+
+        // Step 2: Insert 3 records (two with age = 25, one with age = 28)
+        prepareRecord((int) recordDescriptor.size(), nullsIndicator, 8, "Alice", 25, 186.5, 4000, inBuffer, recordSize);
+        ASSERT_EQ(rbfm.insertRecord(fileHandle, recordDescriptor, inBuffer, rid), success) << "Inserting record 1 should succeed.";
+
+        prepareRecord((int) recordDescriptor.size(), nullsIndicator, 8, "Bob", 28, 175.0, 5000, inBuffer, recordSize);
+        ASSERT_EQ(rbfm.insertRecord(fileHandle, recordDescriptor, inBuffer, rid), success) << "Inserting record 2 should succeed.";
+
+        prepareRecord((int) recordDescriptor.size(), nullsIndicator, 8, "Charlie", 25, 180.2, 6000, inBuffer, recordSize);
+        ASSERT_EQ(rbfm.insertRecord(fileHandle, recordDescriptor, inBuffer, rid), success) << "Inserting record 3 should succeed.";
+
+        // Step 3: Scan for records with age = 25
+        PeterDB::RBFM_ScanIterator rbfmScanIterator;
+        std::vector<std::string> projectedAttributes = {"Salary", "Age", "Height"};
+        int ageToMatch = 25;
+
+        ASSERT_EQ(rbfm.scan(fileHandle, recordDescriptor, "Age", PeterDB::EQ_OP, &ageToMatch, projectedAttributes, rbfmScanIterator), success)
+                                        << "Scanning the file for age = 25 should succeed.";
+
+        // Step 4: Validate the results
+        std::cout << "Scanning records with age = 25:" << std::endl;
+        while (rbfmScanIterator.getNextRecord(rid, outBuffer) != RBFM_EOF) {
+            float height;
+            int salary, age;
+
+            // Read the height and salary from the projected attributes
+            unsigned offset = 1; // Skip null indicator (1 byte for height + salary)
+            memcpy(&salary, (char *)outBuffer + offset, sizeof(int));
+            offset += sizeof(int);
+
+            memcpy(&age, (char *)outBuffer + offset, sizeof(int));
+            offset += sizeof(int);
+
+            memcpy(&height, (char *)outBuffer + offset, sizeof(float));
+
+            // Print the height and salary
+            std::cout << "Height: " << height << ", Salary: " << salary << " Age: " << age << std::endl;
+        }
+
+        // Step 5: Close the scan iterator and file
+        ASSERT_EQ(rbfmScanIterator.close(), success) << "Closing the scan iterator should succeed.";
+        ASSERT_EQ(rbfm.destroyFile(fileName), success) << "Destroying the file should succeed.";
+
+    }
 
     TEST_F(RBFM_Test, insert_and_read_a_record) {
         // Functions tested

@@ -63,6 +63,7 @@ namespace PeterDB {
         RC getNextRecord(RID &rid, void *data);
 
         RC close();
+
         unsigned getNumberOfSlots(const char *pageBuffer);
         char *getRecordAtSlot(const char *pageBuffer, unsigned slotNum);
         bool satisfiesCondition(const char *record);

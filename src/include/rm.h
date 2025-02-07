@@ -20,6 +20,12 @@ namespace PeterDB {
         RC getNextTuple(RID &rid, void *data);
 
         RC close();
+
+        // Delegate the functionality to RBFM_ScanIterator
+        RBFM_ScanIterator rbfmScanIterator;
+
+        FileHandle fileHandle; // Only used for table-specific files
+        std::vector<Attribute> recordDescriptor; // Record descriptor for table-specific files
     };
 
     // RM_IndexScanIterator is an iterator to go through index entries
@@ -38,6 +44,10 @@ namespace PeterDB {
     public:
         static RelationManager &instance();
 
+        RC insertTablesCatalog(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
+                                        int id, const std::string &name, const std::string &fileName);
+        RC insertColumnsCatalog(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
+                                        int tableID, const std::string &columnName, int type, int position);
         RC createCatalog();
 
         RC deleteCatalog();
@@ -90,8 +100,14 @@ namespace PeterDB {
                      bool highKeyInclusive,
                      RM_IndexScanIterator &rm_IndexScanIterator);
 
+        FileHandle tablesFileHandle;
+        FileHandle columnsFileHandle;
+        std::vector<Attribute> tablesAttributes;
+        std::vector<Attribute> columnsAttributes;
+
+
     protected:
-        RelationManager();                                                  // Prevent construction
+        RelationManager(); // Prevent construction
         ~RelationManager();                                                 // Prevent unwanted destruction
         RelationManager(const RelationManager &);                           // Prevent construction by copying
         RelationManager &operator=(const RelationManager &);                // Prevent assignment

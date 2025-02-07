@@ -1,6 +1,56 @@
 #include "test/utils/rm_test_util.h"
 
 namespace PeterDBTesting {
+    TEST_F(RM_Catalog_Scan_Test, scanTables) {
+        // Functions tested
+        // 1. createCatalog()
+        // 2. scan - NO_OP
+        // 3. deleteCatalog()
+        rm.deleteCatalog();
+
+        // Step 1: Create the catalog
+        ASSERT_EQ(rm.createCatalog(), success) << "RelationManager::createCatalog() should succeed.";
+
+        // Step 2: Set up the scan iterator
+
+        std::vector<std::string> attributes = {"table-name", "file-name"};
+        ASSERT_EQ(rm.scan("Tables", "", PeterDB::NO_OP, nullptr, attributes, rmsi), success)
+                                    << "RelationManager::scan() on 'Tables' table should succeed.";
+
+        // Step 3: Scan the 'Tables' table
+        char outBuffer[PAGE_SIZE];
+        int tableId;
+        unsigned varcharLength;
+        std::string tableName, fileName;
+
+        std::cout << "Scanning 'Tables' table:" << std::endl;
+        std::cout << "--------------------------" << std::endl;
+        std::cout << "| table-name | file-name |" << std::endl;
+        std::cout << "--------------------------" << std::endl;
+
+        while (rmsi.getNextTuple(rid, outBuffer) != RM_EOF) {
+            unsigned offset = 1; // Null-indicator size (1 byte)
+
+
+            // Extract table-name
+            memcpy(&varcharLength, outBuffer + offset, sizeof(unsigned));
+            offset += sizeof(unsigned);
+            tableName = std::string(outBuffer + offset, varcharLength);
+            offset += varcharLength;
+
+            // Extract file-name
+            memcpy(&varcharLength, outBuffer + offset, sizeof(unsigned));
+            offset += sizeof(unsigned);
+            fileName = std::string(outBuffer + offset, varcharLength);
+            offset += varcharLength;
+
+            // Print the results
+            std::cout  << " | " << tableName << " | " << fileName << " |" << std::endl;
+        }
+        std::cout << "-------------------------------------" << std::endl;
+
+
+    }
     TEST_F(RM_Catalog_Test, create_and_delete_tables) {
 
         // Try to delete the System Catalog.
