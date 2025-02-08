@@ -667,7 +667,7 @@ namespace PeterDB {
 
         // Check if the attribute is NULL
         if (nullIndicator[attrIndex / 8] & (1 << (7 - (attrIndex % 8)))) {
-            char nullFlag = 1;
+            char nullFlag = (1 << (7 - (attrIndex % 8))); // Correct null-indicator
             memcpy(data, &nullFlag, sizeof(char)); // Store NULL flag
             free(pageBuffer);
             return 0; // Attribute is NULL
@@ -764,6 +764,7 @@ namespace PeterDB {
         while (true) {
             // Step 1: Check if all pages have been scanned
             if (currentPageNum > fileHandle->getNumberOfPages()) {
+                std::cerr << "[getNextRecord DEBUG] pageNum not exist" << std::endl;
                 return RBFM_EOF; // End of file
             }
 
@@ -775,6 +776,7 @@ namespace PeterDB {
                 if (fileHandle->readPage(currentPageNum, pageBuffer) != 0) {
                     free(pageBuffer);
                     pageBuffer = nullptr;
+                    std::cerr << "[getNextRecord DEBUG] Unable to read the page" << std::endl;
                     return RBFM_EOF; // Unable to read the page
                 }
             }

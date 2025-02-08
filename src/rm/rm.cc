@@ -342,6 +342,12 @@ namespace PeterDB {
             openFileHandles.erase(it);
         }
 
+        auto attriIt = attributesCache.find(tableName);
+        if (attriIt != attributesCache.end()) {
+            rbfm.closeFile(it->second);
+            attributesCache.erase(attriIt);
+        }
+
         // Step 1: Open the "Tables" table
         if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
             std::cerr << "[deleteTable DEBUG] 'Tables' table already open" << std::endl;
@@ -466,6 +472,7 @@ namespace PeterDB {
         std::string fileName;
 
         if (rmScanIterator.getNextTuple(rid, data) == RM_EOF) {
+            std::cerr << "[getAttributes DEBUG] Failed to getNextTuple in Tables table" << std::endl;
             rmScanIterator.close();
             rbfm.closeFile(tablesFileHandle);
             return -1; // Table not found
@@ -488,6 +495,7 @@ namespace PeterDB {
         RM_ScanIterator columnScanIterator;
         std::vector<std::string> columnProjectedAttributes = {"column-name", "column-type", "column-length", "column-position"};;
         if (scan("Columns", "table-id", EQ_OP, &tableId, columnProjectedAttributes, columnScanIterator) != 0) {
+            std::cerr << "[getAttributes DEBUG] Failed to scan 'Columns' table" << std::endl;
             rbfm.closeFile(columnsFileHandle);
             return -1;
         }

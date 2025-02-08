@@ -203,10 +203,12 @@ namespace PeterDB {
     RC FileHandle::readPage(PageNum pageNum, void *data) {
         // Validate the associated file and pageNum
         if (fileName.empty()) {
+            std::cerr << "[readPage ERROR] File name is empty" << std::endl;
             return -1;
         }
 
         if (pageNum >= totalPages) {
+            std::cerr << "[readPage ERROR] pageNum not exist" << std::endl;
             return -1;
         }
 
@@ -215,12 +217,14 @@ namespace PeterDB {
         // Open the file in binary read mode
         std::ifstream file(fileName, std::ios::binary);
         if (!file.is_open()) {
+            std::cerr << "[readPage ERROR] file already opened." << std::endl;
             return -1; // Failed to open the file
         }
 
         // Seek to the start of the requested page
         file.seekg(actualPageNum * PAGE_SIZE, std::ios::beg);
         if (!file.good()) {
+            std::cerr << "[readPage ERROR] Failed seek to start of page" << std::endl;
             file.close();
             return -1; // Failed to seek to the page
         }
@@ -229,6 +233,7 @@ namespace PeterDB {
         file.read(static_cast<char *>(data), PAGE_SIZE);
         if (!file.good()) {
             file.close();
+            std::cerr << "[readPage ERROR] Failed to read the page into buffer." << std::endl;
             return -1; // Failed to read the page
         }
 
