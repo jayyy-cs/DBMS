@@ -44,6 +44,11 @@ namespace PeterDB {
     class RelationManager {
     private:
         std::unordered_map<std::string, FileHandle> openFileHandles;
+        std::unordered_map<std::string, std::vector<Attribute>> attributesCache;
+        FileHandle tablesFileHandle;
+        FileHandle columnsFileHandle;
+        bool catalogInitialized = false;
+        RC initializeCatalogHandles();
     public:
         static RelationManager &instance();
 
@@ -61,7 +66,7 @@ namespace PeterDB {
 
         RC getAttributes(const std::string &tableName, std::vector<Attribute> &attrs);
 
-        RC getFileHandle(const std::string &tableName, FileHandle &fileHandle);
+        RC getFileHandle(const std::string &tableName, FileHandle *&fileHandle);
 
         RC insertTuple(const std::string &tableName, const void *data, RID &rid);
 
@@ -105,8 +110,7 @@ namespace PeterDB {
                      bool highKeyInclusive,
                      RM_IndexScanIterator &rm_IndexScanIterator);
 
-        FileHandle tablesFileHandle;
-        FileHandle columnsFileHandle;
+
         std::vector<Attribute> tablesAttributes;
         std::vector<Attribute> columnsAttributes;
 

@@ -337,6 +337,7 @@ namespace PeterDB {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
         // Step 1: Open the "Tables" table
         if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
+            std::cerr << "[deleteTable DEBUG] 'Tables' table already open" << std::endl;
             return -1;
         }
 
@@ -424,7 +425,29 @@ namespace PeterDB {
         return 0; // Success
     }
 
+    RC RelationManager::initializeCatalogHandles() {
+        if (catalogInitialized) return 0;
+
+        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+        if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
+            std::cerr << "[DEBUG] Failed to open 'Tables' table\n";
+            return -1;
+        }
+        if (rbfm.openFile("Columns", columnsFileHandle) != 0) {
+            std::cerr << "[DEBUG] Failed to open 'Columns' table\n";
+            return -1;
+        }
+        catalogInitialized = true;
+        return 0;
+    }
+
     RC RelationManager::getAttributes(const std::string &tableName, std::vector<Attribute> &attrs) {
+        auto it = attributesCache.find(tableName);
+        if (it != attributesCache.end()) {
+            attrs = it->second; // Return cached attributes
+            return 0;
+        }
+
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
         // Step 1: Open the "Tables" table
         if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
@@ -513,15 +536,16 @@ namespace PeterDB {
         columnScanIterator.close();
         rbfm.closeFile(columnsFileHandle);
 
+        attributesCache[tableName] = attrs;
         return 0;
     }
 
-    RC RelationManager::getFileHandle(const std::string &tableName, FileHandle &fileHandle) {
+    RC RelationManager::getFileHandle(const std::string &tableName, FileHandle *&fileHandle) {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
 
         // Check if file is already open
         if (openFileHandles.find(tableName) != openFileHandles.end()) {
-            fileHandle = openFileHandles[tableName];
+            fileHandle = &openFileHandles[tableName];
             return 0;
         }
 
@@ -532,8 +556,14 @@ namespace PeterDB {
             return -1;
         }
 
-        openFileHandles[tableName] = newFileHandle;
-        fileHandle = openFileHandles[tableName];
+        auto [insertedIt, success] = openFileHandles.emplace(tableName, std::move(newFileHandle));
+        if (!success) {
+            std::cerr << "[getFileHandle DEBUG] Failed to insert file handle for: " << tableName << std::endl;
+            return -1;
+        }
+
+        // Correctly set fileHandle to point to the stored object
+        fileHandle = &(insertedIt->second);
         return 0;
     }
 
@@ -546,18 +576,14 @@ namespace PeterDB {
             return -1;
         }
 
-        FileHandle fileHandle;
+        FileHandle *fileHandle;
         if (getFileHandle(tableName, fileHandle) != 0) {
             return -1;
         }
 
-        RC rc = rbfm.insertRecord(fileHandle, recordDescriptor, data, rid);
+        RC rc = rbfm.insertRecord(*fileHandle, recordDescriptor, data, rid);
         if (rc != 0) {
             std::cerr << "[DEBUG] Failed to insert record into table: " << tableName << std::endl;
-        }
-
-        if (rc == 0) {
-            openFileHandles[tableName] = fileHandle;
         }
 
         return rc;
@@ -571,19 +597,16 @@ namespace PeterDB {
             return -1;
         }
 
-        FileHandle fileHandle;
+        FileHandle *fileHandle;
         if (getFileHandle(tableName, fileHandle) != 0) {
             return -1;
         }
 
-        RC rc = rbfm.deleteRecord(fileHandle, recordDescriptor, rid);
+        RC rc = rbfm.deleteRecord(*fileHandle, recordDescriptor, rid);
         if (rc != 0) {
             std::cerr << "[DEBUG] Failed to delete record into table: " << tableName << std::endl;
         }
 
-        if (rc == 0) {
-            openFileHandles[tableName] = fileHandle;
-        }
         return rc;
     }
 
@@ -595,19 +618,16 @@ namespace PeterDB {
             return -1;
         }
 
-        FileHandle fileHandle;
+        FileHandle *fileHandle;
         if (getFileHandle(tableName, fileHandle) != 0) {
             return -1;
         }
 
-        RC rc = rbfm.updateRecord(fileHandle, recordDescriptor, data, rid);
+        RC rc = rbfm.updateRecord(*fileHandle, recordDescriptor, data, rid);
         if (rc != 0) {
             std::cerr << "[DEBUG] Failed to update record into table: " << tableName << std::endl;
         }
 
-        if (rc == 0) {
-            openFileHandles[tableName] = fileHandle;
-        }
         return rc;
     }
 
@@ -620,19 +640,16 @@ namespace PeterDB {
             return -1;
         }
 
-        FileHandle fileHandle;
+        FileHandle *fileHandle;
         if (getFileHandle(tableName, fileHandle) != 0) {
             return -1;
         }
 
-        RC rc = rbfm.readRecord(fileHandle, recordDescriptor, rid, data);
+        RC rc = rbfm.readRecord(*fileHandle, recordDescriptor, rid, data);
         if (rc != 0) {
             std::cerr << "[DEBUG] Failed to read record into table: " << tableName << std::endl;
         }
 
-        if (rc == 0) {
-            openFileHandles[tableName] = fileHandle;
-        }
         return rc;
     }
 
@@ -687,19 +704,13 @@ namespace PeterDB {
             fileHandle = &columnsFileHandle;
             recordDescriptor = columnsAttributes;
         } else {
-            //  Open the table file dynamically
-            FileHandle tempFileHandle;
-            if (rbfm.openFile(tableName, tempFileHandle) != 0) {
-                std::cerr << "[scan DEBUG3] Failed to open table file: " << tableName << std::endl;
+            if (getFileHandle(tableName, fileHandle) != 0) {
+                std::cerr << "[scan DEBUG] Failed to open table: " << tableName << std::endl;
                 return -1;
             }
-            fileHandle = new FileHandle(tempFileHandle); // Dynamically assign fileHandle
-
             //  Retrieve the record descriptor
             if (getAttributes(tableName, recordDescriptor) != 0) {
-                std::cerr << "[DEBUG] Failed to get attributes for table: " << tableName << std::endl;
-                rbfm.closeFile(tempFileHandle);
-                delete fileHandle;
+                std::cerr << "[scan DEBUG] Failed to get attributes for table: " << tableName << std::endl;
                 return -1;
             }
         }
@@ -710,21 +721,11 @@ namespace PeterDB {
 
         if (rc != 0) {
             std::cerr << "[DEBUG] Failed to initialize RBFM scan for table: " << tableName << std::endl;
-            if (tableName != "Tables" && tableName != "Columns") {
-                rbfm.closeFile(*fileHandle);
-                delete fileHandle;
-            }
             return rc;
         }
 
         // Step 3: Assign the RBFM scan iterator to the RM_ScanIterator
         rm_ScanIterator.rbfmScanIterator = std::move(rbfmScanIterator);
-
-        // Step 4: Close file handle if it was dynamically opened
-        if (tableName != "Tables" && tableName != "Columns") {
-            rbfm.closeFile(*fileHandle);
-            delete fileHandle;
-        }
 
         return 0;
     }
