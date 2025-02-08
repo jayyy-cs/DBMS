@@ -750,8 +750,7 @@ namespace PeterDB {
         if (fileHandle.readPage(rbfm_ScanIterator.currentPageNum, rbfm_ScanIterator.pageBuffer) != 0) {
             free(rbfm_ScanIterator.pageBuffer);
             rbfm_ScanIterator.pageBuffer = nullptr;
-            std::cout << "Failed to read the first page" << std::endl;
-            return -1;
+            return 0;
         }
 
         return 0;

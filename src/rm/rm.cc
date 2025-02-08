@@ -185,6 +185,8 @@ namespace PeterDB {
 
     RC RelationManager::deleteCatalog() {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+        rbfm.closeFile(tablesFileHandle);
+        rbfm.closeFile(columnsFileHandle);
 
         // Attempt to destroy the "Tables" catalog file
         if (rbfm.destroyFile("Tables") != 0) {
@@ -403,6 +405,7 @@ namespace PeterDB {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
         // Step 1: Open the "Tables" table
         if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
+            std::cout << "[DEBUG] Failed to open 'Tables' table" << std::endl;
             return -1;
         }
 
@@ -506,7 +509,7 @@ namespace PeterDB {
 
         FileHandle fileHandle;
         if (rbfm.openFile(tableName, fileHandle) != 0) {
-            std::cerr << "[DEBUG] Failed to open table file: " << tableName << std::endl;
+            std::cerr << "[insert DEBUG] Failed to open table file: " << tableName << std::endl;
             return -1;
         }
 
@@ -531,7 +534,7 @@ namespace PeterDB {
 
         FileHandle fileHandle;
         if (rbfm.openFile(tableName, fileHandle) != 0) {
-            std::cerr << "[DEBUG] Failed to open table file: " << tableName << std::endl;
+            std::cerr << "[deleteTuple DEBUG] Failed to open table file: " << tableName << std::endl;
             return -1;
         }
 
@@ -556,7 +559,7 @@ namespace PeterDB {
 
         FileHandle fileHandle;
         if (rbfm.openFile(tableName, fileHandle) != 0) {
-            std::cerr << "[DEBUG] Failed to open table file: " << tableName << std::endl;
+            std::cerr << "[updateTuple DEBUG] Failed to open table file: " << tableName << std::endl;
             return -1;
         }
 
@@ -581,7 +584,7 @@ namespace PeterDB {
 
         FileHandle fileHandle;
         if (rbfm.openFile(tableName, fileHandle) != 0) {
-            std::cerr << "[DEBUG] Failed to open table file: " << tableName << std::endl;
+            std::cerr << "[readTuple DEBUG] Failed to open table file: " << tableName << std::endl;
             return -1;
         }
 
@@ -626,7 +629,7 @@ namespace PeterDB {
             //  Open the table file dynamically
             FileHandle tempFileHandle;
             if (rbfm.openFile(tableName, tempFileHandle) != 0) {
-                std::cerr << "[DEBUG] Failed to open table file: " << tableName << std::endl;
+                std::cerr << "[scan DEBUG3] Failed to open table file: " << tableName << std::endl;
                 return -1;
             }
             fileHandle = new FileHandle(tempFileHandle); // Dynamically assign fileHandle
