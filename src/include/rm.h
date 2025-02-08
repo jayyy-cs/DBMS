@@ -47,7 +47,7 @@ namespace PeterDB {
         RC insertTablesCatalog(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
                                         int id, const std::string &name, const std::string &fileName);
         RC insertColumnsCatalog(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
-                                        int tableID, const std::string &columnName, int type, int position);
+                                        int tableID, const std::string &columnName, int type, int length,int position);
         RC createCatalog();
 
         RC deleteCatalog();

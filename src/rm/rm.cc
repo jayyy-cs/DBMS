@@ -26,6 +26,7 @@ namespace PeterDB {
         attr.type = TypeVarChar;
         attr.length = 50;
         tablesAttributes.push_back(attr);
+
         //columnsAttributes
         attr.name = "table-id";
         attr.type = TypeInt;
@@ -36,6 +37,10 @@ namespace PeterDB {
         attr.length = 50;
         columnsAttributes.push_back(attr);
         attr.name = "column-type";
+        attr.type = TypeInt;
+        attr.length = 4;
+        columnsAttributes.push_back(attr);
+        attr.name = "column-length";
         attr.type = TypeInt;
         attr.length = 4;
         columnsAttributes.push_back(attr);
@@ -92,7 +97,7 @@ namespace PeterDB {
     }
 
     RC RelationManager::insertColumnsCatalog(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
-                                         int tableID, const std::string &columnName, int type, int position) {
+                                         int tableID, const std::string &columnName, int type, int length, int position) {
         char *record = (char *)malloc(PAGE_SIZE); // Allocate memory for the record
         if (!record) {
             std::cerr << "Failed to allocate memory for record\n";
@@ -119,6 +124,10 @@ namespace PeterDB {
 
         // type
         memcpy(record + offset, &type, sizeof(int));
+        offset += sizeof(int);
+
+        // length
+        memcpy(record + offset, &length, sizeof(int));
         offset += sizeof(int);
 
         // position
@@ -170,13 +179,14 @@ namespace PeterDB {
         insertTablesCatalog(tablesFileHandle, tablesAttributes, 2, "Columns", "Columns");
 
         // Step 4: Insert records into the "Columns" table
-        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 1, "table-id", TypeInt, 1);
-        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 1, "table-name", TypeVarChar, 2);
-        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 1, "file-name", TypeVarChar, 3);
-        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "table-id", TypeInt, 1);
-        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-name", TypeVarChar, 2);
-        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-type", TypeInt, 3);
-        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-position", TypeInt, 4);
+        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 1, "table-id", TypeInt, 4, 1);
+        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 1, "table-name", TypeVarChar, 50, 2);
+        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 1, "file-name", TypeVarChar, 50, 3);
+        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "table-id", TypeInt, 4 ,1);
+        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-name", TypeVarChar, 50,  2);
+        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-type", TypeInt, 4, 3);
+        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-length", TypeInt, 4, 4);
+        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-position", TypeInt, 4, 5);
 
         rbfm.closeFile(tablesFileHandle);
         rbfm.closeFile(columnsFileHandle);
@@ -310,7 +320,10 @@ namespace PeterDB {
         return 0;
     }
 
-    RC RelationManager::deleteTable(const std::string &tableName) {\
+    RC RelationManager::deleteTable(const std::string &tableName) {
+        if (tableName == "Tables" || tableName == "Columns") {
+            return -1;
+        }
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
         // Step 1: Open the "Tables" table
         if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
@@ -449,12 +462,12 @@ namespace PeterDB {
 
         // Step 6: Scan "Columns" table for table-id
         RM_ScanIterator columnScanIterator;
-        std::vector<std::string> columnProjectedAttributes = {"column-name", "column-type", "column-position"};;
+        std::vector<std::string> columnProjectedAttributes = {"column-name", "column-type", "column-length", "column-position"};;
         if (scan("Columns", "table-id", EQ_OP, &tableId, columnProjectedAttributes, columnScanIterator) != 0) {
             rbfm.closeFile(columnsFileHandle);
             return -1;
         }
-        // Step 7: Get the col-name, col-type, amd col-position
+        // Step 7: Get the col-name, col-type, col-length, and col-position
 
         while (columnScanIterator.getNextTuple(rid, data) != RM_EOF) {
             int nullIndicatorSize = 1;
@@ -472,20 +485,14 @@ namespace PeterDB {
             memcpy(&columnType, data + offset, sizeof(int));
             offset += sizeof(int);
 
+            // Extract column-length
+            int columnLength;
+            memcpy(&columnLength, data + offset, sizeof(int));
+            offset += sizeof(int);
+
             // Extract column-position
             int columnPosition;
             memcpy(&columnPosition, data + offset, sizeof(int));
-
-            // 🔹 Determine column length based on type
-            unsigned columnLength;
-            if (columnType == TypeInt || columnType == TypeReal) {
-                columnLength = 4;
-            } else if (columnType == TypeVarChar) {
-                columnLength = 50;
-            } else {
-                std::cerr << "[DEBUG] Unknown column type!" << std::endl;
-                continue; // Skip invalid entries
-            }
 
             Attribute attr;
             attr.name = columnName;
