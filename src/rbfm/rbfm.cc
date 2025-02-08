@@ -293,7 +293,6 @@ namespace PeterDB {
                                             const RID &rid) {
          // Step 1: Validate Input
         if (rid.pageNum >= fileHandle.getNumberOfPages()) {
-            std::cerr << "PageNum not correct" << std::endl;
             return -1; // Invalid page number
         }
 
@@ -743,7 +742,7 @@ namespace PeterDB {
         // Allocate memory for the page buffer
         rbfm_ScanIterator.pageBuffer = malloc(PAGE_SIZE);
         if (!rbfm_ScanIterator.pageBuffer) {
-            std::cerr << "Memory allocation failure" << std::endl;
+            std::cout << "Memory allocation failure" << std::endl;
             return -1;
         }
 
