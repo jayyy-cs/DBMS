@@ -21,7 +21,7 @@ namespace PeterDB {
         // Check if the file already exists
         std::ifstream existingFile(fileName, std::ios::binary);
         if (existingFile.is_open()) {
-            std::cout << "File already exists" << std::endl;
+            std::cerr << "File already exists" << std::endl;
             existingFile.close();
             return -1; // File already exists
         }
@@ -74,7 +74,7 @@ namespace PeterDB {
     RC PagedFileManager::openFile(const std::string &fileName, FileHandle &fileHandle) {
         // Check if the FileHandle is already occupied
         if (fileHandle.isOccupied) {
-            std::cout << "File already open" << std::endl;
+            std::cerr << "File already open" << std::endl;
             return -1;
         }
 
@@ -296,7 +296,6 @@ namespace PeterDB {
         appendPageCounter++; // Increment the append page counter
 
         updateMetadata();
-
         file.close();
         return 0; // Success
     }

@@ -152,6 +152,8 @@ namespace PeterDBTesting {
 
         ASSERT_EQ(rm.insertTuple(tableName, inBuffer, rid), success)
                                     << "RelationManager::insertTuple() should succeed.";
+        std::cout << "RID PAGENUM: " << rid.pageNum << std::endl;
+        std::cout << "RID SLOTNUM: " << rid.slotNum << std::endl;
 
         // Delete the tuple
         ASSERT_EQ(rm.deleteTuple(tableName, rid), success)
