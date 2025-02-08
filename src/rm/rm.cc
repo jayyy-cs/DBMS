@@ -498,23 +498,107 @@ namespace PeterDB {
 
     RC RelationManager::insertTuple(const std::string &tableName, const void *data, RID &rid) {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
-        return -1;
+        std::vector<Attribute> recordDescriptor;
+        if (getAttributes(tableName, recordDescriptor) != 0) {
+            std::cerr << "[DEBUG] Failed to get attributes for table: " << tableName << std::endl;
+            return -1;
+        }
+
+        FileHandle fileHandle;
+        if (rbfm.openFile(tableName, fileHandle) != 0) {
+            std::cerr << "[DEBUG] Failed to open table file: " << tableName << std::endl;
+            return -1;
+        }
+
+        RC rc = rbfm.insertRecord(fileHandle, recordDescriptor, data, rid);
+        if (rc != 0) {
+            std::cerr << "[DEBUG] Failed to insert record into table: " << tableName << std::endl;
+        }
+
+        // Step 4: Close the table file
+        rbfm.closeFile(fileHandle);
+
+        return rc;
     }
 
     RC RelationManager::deleteTuple(const std::string &tableName, const RID &rid) {
-        return -1;
+        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+        std::vector<Attribute> recordDescriptor;
+        if (getAttributes(tableName, recordDescriptor) != 0) {
+            std::cerr << "[DEBUG] Failed to get attributes for table: " << tableName << std::endl;
+            return -1;
+        }
+
+        FileHandle fileHandle;
+        if (rbfm.openFile(tableName, fileHandle) != 0) {
+            std::cerr << "[DEBUG] Failed to open table file: " << tableName << std::endl;
+            return -1;
+        }
+
+        RC rc = rbfm.deleteRecord(fileHandle, recordDescriptor, rid);
+        if (rc != 0) {
+            std::cerr << "[DEBUG] Failed to insert record into table: " << tableName << std::endl;
+        }
+
+        // Step 4: Close the table file
+        rbfm.closeFile(fileHandle);
+
+        return rc;
     }
 
     RC RelationManager::updateTuple(const std::string &tableName, const void *data, const RID &rid) {
-        return -1;
+        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+        std::vector<Attribute> recordDescriptor;
+        if (getAttributes(tableName, recordDescriptor) != 0) {
+            std::cerr << "[DEBUG] Failed to get attributes for table: " << tableName << std::endl;
+            return -1;
+        }
+
+        FileHandle fileHandle;
+        if (rbfm.openFile(tableName, fileHandle) != 0) {
+            std::cerr << "[DEBUG] Failed to open table file: " << tableName << std::endl;
+            return -1;
+        }
+
+        RC rc = rbfm.updateRecord(fileHandle, recordDescriptor, data, rid);
+        if (rc != 0) {
+            std::cerr << "[DEBUG] Failed to insert record into table: " << tableName << std::endl;
+        }
+
+        // Step 4: Close the table file
+        rbfm.closeFile(fileHandle);
+
+        return rc;
     }
 
     RC RelationManager::readTuple(const std::string &tableName, const RID &rid, void *data) {
-        return -1;
+        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+        std::vector<Attribute> recordDescriptor;
+        if (getAttributes(tableName, recordDescriptor) != 0) {
+            std::cerr << "[DEBUG] Failed to get attributes for table: " << tableName << std::endl;
+            return -1;
+        }
+
+        FileHandle fileHandle;
+        if (rbfm.openFile(tableName, fileHandle) != 0) {
+            std::cerr << "[DEBUG] Failed to open table file: " << tableName << std::endl;
+            return -1;
+        }
+
+        RC rc = rbfm.readRecord(fileHandle, recordDescriptor, rid, data);
+        if (rc != 0) {
+            std::cerr << "[DEBUG] Failed to insert record into table: " << tableName << std::endl;
+        }
+
+        // Step 4: Close the table file
+        rbfm.closeFile(fileHandle);
+
+        return rc;
     }
 
     RC RelationManager::printTuple(const std::vector<Attribute> &attrs, const void *data, std::ostream &out) {
-        return -1;
+        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+        return rbfm.printRecord(attrs, data, out);
     }
 
     RC RelationManager::readAttribute(const std::string &tableName, const RID &rid, const std::string &attributeName,
