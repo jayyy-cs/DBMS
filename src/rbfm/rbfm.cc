@@ -686,19 +686,19 @@ namespace PeterDB {
         char nullFlag = 0; // Initialize null-indicator as "not NULL"
 
         // Copy the null-indicator to the output buffer
-        memcpy(data, &nullFlag, 1); // ✅ Store 1-byte null indicator
+        memcpy(data, &nullFlag, 1);
 
         if (recordDescriptor[attrIndex].type == TypeInt || recordDescriptor[attrIndex].type == TypeReal) {
             // Copy 4 bytes of integer/real data after the null-indicator
-            memcpy((char *)data + 1, recordData + offset, sizeof(int)); // ✅ Corrected offset
+            memcpy((char *)data + 1, recordData + offset, sizeof(int));
         } else if (recordDescriptor[attrIndex].type == TypeVarChar) {
             unsigned varcharLength;
             memcpy(&varcharLength, recordData + offset, sizeof(unsigned)); // Get the length
             offset += sizeof(unsigned);
 
             // Copy the length and the actual varchar string into data
-            memcpy((char *)data + 1, &varcharLength, sizeof(unsigned)); // ✅ Store varchar length after null-indicator
-            memcpy((char *)data + 1 + sizeof(unsigned), recordData + offset, varcharLength); // ✅ Store actual string
+            memcpy((char *)data + 1, &varcharLength, sizeof(unsigned));
+            memcpy((char *)data + 1 + sizeof(unsigned), recordData + offset, varcharLength);
         }
 
         // Step 9: Cleanup and Return
