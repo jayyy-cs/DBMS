@@ -121,7 +121,7 @@ namespace PeterDBTesting {
         void SetUp() override {
 
             if (!fileExists(tableName)) {
-                
+
                 // Try to delete the System Catalog.
                 // If this is the first time, it will generate an error. It's OK and we will ignore that.
                 rm.deleteCatalog();

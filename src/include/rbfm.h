@@ -14,7 +14,7 @@ namespace PeterDB {
 
     // Attribute
     typedef enum {
-        TypeInt = 0, TypeReal, TypeVarChar, TypeEnum
+        TypeInt = 0, TypeReal, TypeVarChar
     } AttrType;
 
     typedef unsigned AttrLength;

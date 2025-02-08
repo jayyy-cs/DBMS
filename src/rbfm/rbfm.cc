@@ -850,7 +850,7 @@ namespace PeterDB {
         // Locate the condition attribute's value in the record
         for (int i = 0; i < conditionAttrIndex; ++i) {
             if (!(nullIndicator[i / 8] & (1 << (7 - (i % 8))))) { // If not NULL
-                if (recordDescriptor[i].type == TypeInt || recordDescriptor[i].type == TypeReal || recordDescriptor[i].type == TypeEnum) {
+                if (recordDescriptor[i].type == TypeInt || recordDescriptor[i].type == TypeReal) {
                     offset += sizeof(int);
                 } else if (recordDescriptor[i].type == TypeVarChar) {
                     unsigned varcharLength;
@@ -885,21 +885,6 @@ namespace PeterDB {
             float actualValue;
             memcpy(&actualValue, record + offset, sizeof(float));
             float conditionValue = *(float *)value;
-
-            switch (compOp) {
-                case EQ_OP: return actualValue == conditionValue;
-                case LT_OP: return actualValue < conditionValue;
-                case LE_OP: return actualValue <= conditionValue;
-                case GT_OP: return actualValue > conditionValue;
-                case GE_OP: return actualValue >= conditionValue;
-                case NE_OP: return actualValue != conditionValue;
-                default: return false;
-            }
-        }
-        if (recordDescriptor[conditionAttrIndex].type == TypeEnum) {
-            int actualValue;
-            memcpy(&actualValue, record + offset, sizeof(int));
-            int conditionValue = *(int *)value;
 
             switch (compOp) {
                 case EQ_OP: return actualValue == conditionValue;
@@ -957,7 +942,7 @@ namespace PeterDB {
                     break;
                 }
 
-                if (recordDescriptor[j].type == TypeInt || recordDescriptor[j].type == TypeReal || recordDescriptor[j].type == TypeEnum) {
+                if (recordDescriptor[j].type == TypeInt || recordDescriptor[j].type == TypeReal) {
                     recordOffset += sizeof(int);
                 } else if (recordDescriptor[j].type == TypeVarChar) {
                     unsigned varcharLength;
@@ -979,7 +964,7 @@ namespace PeterDB {
 
 
             // Copy the attribute value into the output buffer
-            if (recordDescriptor[attrIndex].type == TypeInt || recordDescriptor[attrIndex].type == TypeReal || recordDescriptor[attrIndex].type == TypeEnum) {
+            if (recordDescriptor[attrIndex].type == TypeInt || recordDescriptor[attrIndex].type == TypeReal) {
                 memcpy((char *)data + dataOffset, record + recordOffset, sizeof(int));
                 dataOffset += sizeof(int);
             } else if (recordDescriptor[attrIndex].type == TypeVarChar) {

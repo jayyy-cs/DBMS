@@ -36,7 +36,7 @@ namespace PeterDB {
         attr.length = 50;
         columnsAttributes.push_back(attr);
         attr.name = "column-type";
-        attr.type = TypeEnum;
+        attr.type = TypeInt;
         attr.length = 4;
         columnsAttributes.push_back(attr);
         attr.name = "column-position";
@@ -175,7 +175,7 @@ namespace PeterDB {
         insertColumnsCatalog(columnsFileHandle, columnsAttributes, 1, "file-name", TypeVarChar, 3);
         insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "table-id", TypeInt, 1);
         insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-name", TypeVarChar, 2);
-        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-type", TypeEnum, 3);
+        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-type", TypeInt, 3);
         insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-position", TypeInt, 4);
 
         rbfm.closeFile(tablesFileHandle);
@@ -309,7 +309,6 @@ namespace PeterDB {
     }
 
     RC RelationManager::deleteTable(const std::string &tableName) {\
-
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
         // Step 1: Open the "Tables" table
         if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
@@ -402,14 +401,99 @@ namespace PeterDB {
 
     RC RelationManager::getAttributes(const std::string &tableName, std::vector<Attribute> &attrs) {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
-        // Open the "Tables" table
+        // Step 1: Open the "Tables" table
         if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
-            std::cout << "[DEBUG] Failed to open 'Tables' table" << std::endl;
             return -1;
         }
+
+        // Step 2: Scan the "Tables" table for the tableName
+        RM_ScanIterator rmScanIterator;
+        std::vector<std::string> projectedAttributes = {"table-id"};
+        // Serialize the value param for scan()
+        unsigned tableNameLength = tableName.length();
+        char *value = (char *)malloc(sizeof(unsigned) + tableNameLength);
+        memcpy(value, &tableNameLength, sizeof(unsigned)); // Store length
+        memcpy(value + sizeof(unsigned), tableName.c_str(), tableNameLength); // Store actual string
+
+        if (scan("Tables", "table-name", EQ_OP, value, projectedAttributes, rmScanIterator) != 0) {
+            std::cerr << "[DEBUG] Failed to scan 'Tables' table" << std::endl;
+            rbfm.closeFile(tablesFileHandle);
+            return -1;
+        }
+        RID rid;
+        char data[PAGE_SIZE];
+        int tableId;
+        std::string fileName;
+
+        if (rmScanIterator.getNextTuple(rid, data) == RM_EOF) {
+            rmScanIterator.close();
+            rbfm.closeFile(tablesFileHandle);
+            return -1; // Table not found
+        }
+
+        // Extract tableId
+        int offset = 1; // Null-indicator size
+        memcpy(&tableId, data + offset, sizeof(int));
+
+        rmScanIterator.close();
+        // Step 4: Close "Tables" table
         rbfm.closeFile(tablesFileHandle);
 
-        return -1;
+        if (rbfm.openFile("Columns", columnsFileHandle) != 0) {
+            std::cerr << "[DEBUG] Failed to open 'Columns' table" << std::endl;
+            return -1;
+        }
+
+        // Step 6: Scan "Columns" table for table-id
+        RM_ScanIterator columnScanIterator;
+        std::vector<std::string> columnProjectedAttributes = {"column-name", "column-type", "column-position"};;
+        if (scan("Columns", "table-id", EQ_OP, &tableId, columnProjectedAttributes, columnScanIterator) != 0) {
+            rbfm.closeFile(columnsFileHandle);
+            return -1;
+        }
+        // Step 7: Get the col-name, col-type, amd col-position
+
+        while (columnScanIterator.getNextTuple(rid, data) != RM_EOF) {
+            int nullIndicatorSize = 1;
+            unsigned offset = nullIndicatorSize;
+
+            // Extract column-name
+            unsigned varcharLength;
+            memcpy(&varcharLength, data + offset, sizeof(unsigned));
+            offset += sizeof(unsigned);
+            std::string columnName(data + offset, varcharLength);
+            offset += varcharLength;
+
+            // Extract column-type
+            AttrType columnType;
+            memcpy(&columnType, data + offset, sizeof(int));
+            offset += sizeof(int);
+
+            // Extract column-position
+            int columnPosition;
+            memcpy(&columnPosition, data + offset, sizeof(int));
+
+            // 🔹 Determine column length based on type
+            unsigned columnLength;
+            if (columnType == TypeInt || columnType == TypeReal) {
+                columnLength = 4;
+            } else if (columnType == TypeVarChar) {
+                columnLength = 50;
+            } else {
+                std::cerr << "[DEBUG] Unknown column type!" << std::endl;
+                continue; // Skip invalid entries
+            }
+
+            Attribute attr;
+            attr.name = columnName;
+            attr.type = columnType;
+            attr.length = columnLength;
+            attrs.push_back(attr);
+        }
+        columnScanIterator.close();
+        rbfm.closeFile(columnsFileHandle);
+
+        return 0;
     }
 
     RC RelationManager::insertTuple(const std::string &tableName, const void *data, RID &rid) {
