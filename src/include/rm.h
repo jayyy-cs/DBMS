@@ -47,8 +47,6 @@ namespace PeterDB {
         std::unordered_map<std::string, std::vector<Attribute>> attributesCache;
         FileHandle tablesFileHandle;
         FileHandle columnsFileHandle;
-        bool catalogInitialized = false;
-        RC initializeCatalogHandles();
     public:
         static RelationManager &instance();
 

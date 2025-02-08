@@ -335,6 +335,13 @@ namespace PeterDB {
             return -1;
         }
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+
+        auto it = openFileHandles.find(tableName);
+        if (it != openFileHandles.end()) {
+            rbfm.closeFile(it->second);
+            openFileHandles.erase(it);
+        }
+
         // Step 1: Open the "Tables" table
         if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
             std::cerr << "[deleteTable DEBUG] 'Tables' table already open" << std::endl;
@@ -423,22 +430,6 @@ namespace PeterDB {
         }
 
         return 0; // Success
-    }
-
-    RC RelationManager::initializeCatalogHandles() {
-        if (catalogInitialized) return 0;
-
-        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
-        if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
-            std::cerr << "[DEBUG] Failed to open 'Tables' table\n";
-            return -1;
-        }
-        if (rbfm.openFile("Columns", columnsFileHandle) != 0) {
-            std::cerr << "[DEBUG] Failed to open 'Columns' table\n";
-            return -1;
-        }
-        catalogInitialized = true;
-        return 0;
     }
 
     RC RelationManager::getAttributes(const std::string &tableName, std::vector<Attribute> &attrs) {
@@ -546,7 +537,6 @@ namespace PeterDB {
         // Check if file is already open
         if (openFileHandles.find(tableName) != openFileHandles.end()) {
             fileHandle = &openFileHandles[tableName];
-            std::cout << "File already opened before!" << std::endl;
             return 0;
         }
 
@@ -572,6 +562,9 @@ namespace PeterDB {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
         std::vector<Attribute> recordDescriptor;
 
+        if (tableName == "Tables" || tableName == "Columns") {
+            return -1;
+        }
         if (getAttributes(tableName, recordDescriptor) != 0) {
             std::cerr << "[DEBUG] Failed to get attributes for table: " << tableName << std::endl;
             return -1;
@@ -593,6 +586,11 @@ namespace PeterDB {
     RC RelationManager::deleteTuple(const std::string &tableName, const RID &rid) {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
         std::vector<Attribute> recordDescriptor;
+
+        if (tableName == "Tables" || tableName == "Columns") {
+            return -1;
+        }
+
         if (getAttributes(tableName, recordDescriptor) != 0) {
             std::cerr << "[DEBUG] Failed to get attributes for table: " << tableName << std::endl;
             return -1;
