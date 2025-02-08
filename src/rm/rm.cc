@@ -613,9 +613,6 @@ namespace PeterDB {
             std::cerr << "[DEBUG] Failed to insert record into table: " << tableName << std::endl;
         }
 
-        // Step 4: Close the table file
-        rbfm.closeFile(fileHandle);
-
         return rc;
     }
 
