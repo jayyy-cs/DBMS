@@ -19,12 +19,10 @@ namespace PeterDBTesting {
         std::vector<PeterDB::Attribute> table_attrs = parseDDL(
                 "CREATE TABLE " + tableName + " (field1 INT, field2 REAL, field3 VARCHAR(20), field4 VARCHAR(90))");
 
-        /*
+
         ASSERT_NE(rm.createTable(tableName, table_attrs), success)
                                     << "Create table " << tableName << " should not succeed.";
         ASSERT_FALSE(fileExists(tableName)) << "Table " << tableName << " file should not exist now.";
-
-        */
 
         // Create Catalog
         ASSERT_EQ(rm.createCatalog(), success) << "Creating the Catalog should succeed.";
@@ -159,8 +157,6 @@ namespace PeterDBTesting {
 
         ASSERT_EQ(rm.insertTuple(tableName, inBuffer, rid), success)
                                     << "RelationManager::insertTuple() should succeed.";
-        std::cout << "RID PAGENUM: " << rid.pageNum << std::endl;
-        std::cout << "RID SLOTNUM: " << rid.slotNum << std::endl;
 
         // Delete the tuple
         ASSERT_EQ(rm.deleteTuple(tableName, rid), success)

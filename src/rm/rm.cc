@@ -201,8 +201,12 @@ namespace PeterDB {
 
     RC RelationManager::deleteCatalog() {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
-        rbfm.closeFile(tablesFileHandle);
-        rbfm.closeFile(columnsFileHandle);
+
+        // Close and free any open file handles
+        for (auto &entry : openFileHandles) {
+            rbfm.closeFile(entry.second);
+        }
+        openFileHandles.clear();
 
         // Attempt to destroy the "Tables" catalog file
         if (rbfm.destroyFile("Tables") != 0) {
@@ -522,12 +526,14 @@ namespace PeterDB {
         }
 
         // If not open, open it and store in cache
-        if (rbfm.openFile(tableName, fileHandle) != 0) {
+        FileHandle newFileHandle;
+        if (rbfm.openFile(tableName, newFileHandle) != 0) {
             std::cerr << "[getFileHandle DEBUG] Failed to open table file: " << tableName << std::endl;
             return -1;
         }
 
-        openFileHandles[tableName] = fileHandle;
+        openFileHandles[tableName] = newFileHandle;
+        fileHandle = openFileHandles[tableName];
         return 0;
     }
 
@@ -550,6 +556,10 @@ namespace PeterDB {
             std::cerr << "[DEBUG] Failed to insert record into table: " << tableName << std::endl;
         }
 
+        if (rc == 0) {
+            openFileHandles[tableName] = fileHandle;
+        }
+
         return rc;
     }
 
@@ -568,9 +578,12 @@ namespace PeterDB {
 
         RC rc = rbfm.deleteRecord(fileHandle, recordDescriptor, rid);
         if (rc != 0) {
-            std::cerr << "[DEBUG] Failed to insert record into table: " << tableName << std::endl;
+            std::cerr << "[DEBUG] Failed to delete record into table: " << tableName << std::endl;
         }
 
+        if (rc == 0) {
+            openFileHandles[tableName] = fileHandle;
+        }
         return rc;
     }
 
@@ -589,15 +602,19 @@ namespace PeterDB {
 
         RC rc = rbfm.updateRecord(fileHandle, recordDescriptor, data, rid);
         if (rc != 0) {
-            std::cerr << "[DEBUG] Failed to insert record into table: " << tableName << std::endl;
+            std::cerr << "[DEBUG] Failed to update record into table: " << tableName << std::endl;
         }
 
+        if (rc == 0) {
+            openFileHandles[tableName] = fileHandle;
+        }
         return rc;
     }
 
     RC RelationManager::readTuple(const std::string &tableName, const RID &rid, void *data) {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
         std::vector<Attribute> recordDescriptor;
+
         if (getAttributes(tableName, recordDescriptor) != 0) {
             std::cerr << "[DEBUG] Failed to get attributes for table: " << tableName << std::endl;
             return -1;
@@ -610,9 +627,12 @@ namespace PeterDB {
 
         RC rc = rbfm.readRecord(fileHandle, recordDescriptor, rid, data);
         if (rc != 0) {
-            std::cerr << "[DEBUG] Failed to insert record into table: " << tableName << std::endl;
+            std::cerr << "[DEBUG] Failed to read record into table: " << tableName << std::endl;
         }
 
+        if (rc == 0) {
+            openFileHandles[tableName] = fileHandle;
+        }
         return rc;
     }
 
