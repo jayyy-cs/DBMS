@@ -119,9 +119,7 @@ namespace PeterDBTesting {
         PeterDB::RelationManager &rm = PeterDB::RelationManager::instance();
 
         void SetUp() override {
-            remove("Tables");
-            remove("Columns");
-            remove(tableName.c_str());
+
             if (!fileExists(tableName)) {
                 // Try to delete the System Catalog.
                 // If this is the first time, it will generate an error. It's OK and we will ignore that.

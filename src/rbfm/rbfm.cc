@@ -650,7 +650,11 @@ namespace PeterDB {
         unsigned recordStartOffset = recordEndOffset - recordSize;
         char *recordData = pageBuffer + recordStartOffset;
 
-        // Step 5: Locate the attribute in the record descriptor
+        unsigned nullIndicatorSize = ceil((double)recordDescriptor.size() / 8);
+        const char *nullIndicator = recordData;
+
+
+        /// Step 5: Find the attribute index
         int attrIndex = -1;
         for (unsigned i = 0; i < recordDescriptor.size(); ++i) {
             if (recordDescriptor[i].name == attributeName) {
@@ -658,21 +662,18 @@ namespace PeterDB {
                 break;
             }
         }
+
         if (attrIndex == -1) {
             free(pageBuffer);
             return -1; // Attribute not found
         }
 
-        // Step 6: Parse the null indicator
-        unsigned nullIndicatorSize = ceil((double)recordDescriptor.size() / 8);
-        const char *nullIndicator = recordData;
-
-        // Check if the attribute is null
+        // Step 6: Check if the attribute is NULL
         if (nullIndicator[attrIndex / 8] & (1 << (7 - (attrIndex % 8)))) {
-            char nullFlag = 1; // Null indicator for a single attribute
+            char nullFlag = 1;
             memcpy(data, &nullFlag, sizeof(char));
             free(pageBuffer);
-            return 0; // Attribute is null
+            return 0;
         }
 
         // Step 7: Locate the attribute's value
