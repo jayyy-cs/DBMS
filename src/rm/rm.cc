@@ -163,46 +163,52 @@ namespace PeterDB {
         }
 
         // Step 2: Open the created files
-        // Open the Tables file
-        if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
-            std::cerr << "createCatalog Failed to open Tables file\n";
+        FileHandle *tablesFileHandle;
+        if (getFileHandle("Tables", tablesFileHandle) != 0) {
             rbfm.destroyFile("Tables");
             rbfm.destroyFile("Columns");
             return -1;
         }
 
-        // Open the Columns file
-        if (rbfm.openFile("Columns", columnsFileHandle) != 0) {
-            std::cerr << "Failed to open Columns file\n";
-            rbfm.closeFile(tablesFileHandle);
+        FileHandle *columnsFileHandle;
+        if (getFileHandle("Columns", columnsFileHandle) != 0) {
             rbfm.destroyFile("Tables");
             rbfm.destroyFile("Columns");
             return -1;
         }
 
         // Step 3: Insert records into the "Tables" table
-        insertTablesCatalog(tablesFileHandle, tablesAttributes, 1, "Tables", "Tables");
-        insertTablesCatalog(tablesFileHandle, tablesAttributes, 2, "Columns", "Columns");
+        insertTablesCatalog(*tablesFileHandle, tablesAttributes, 1, "Tables", "Tables");
+        insertTablesCatalog(*tablesFileHandle, tablesAttributes, 2, "Columns", "Columns");
 
         // Step 4: Insert records into the "Columns" table
-        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 1, "table-id", TypeInt, 4, 1);
-        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 1, "table-name", TypeVarChar, 50, 2);
-        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 1, "file-name", TypeVarChar, 50, 3);
-        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "table-id", TypeInt, 4 ,1);
-        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-name", TypeVarChar, 50,  2);
-        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-type", TypeInt, 4, 3);
-        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-length", TypeInt, 4, 4);
-        insertColumnsCatalog(columnsFileHandle, columnsAttributes, 2, "column-position", TypeInt, 4, 5);
+        insertColumnsCatalog(*columnsFileHandle, columnsAttributes, 1, "table-id", TypeInt, 4, 1);
+        insertColumnsCatalog(*columnsFileHandle, columnsAttributes, 1, "table-name", TypeVarChar, 50, 2);
+        insertColumnsCatalog(*columnsFileHandle, columnsAttributes, 1, "file-name", TypeVarChar, 50, 3);
+        insertColumnsCatalog(*columnsFileHandle, columnsAttributes, 2, "table-id", TypeInt, 4 ,1);
+        insertColumnsCatalog(*columnsFileHandle, columnsAttributes, 2, "column-name", TypeVarChar, 50,  2);
+        insertColumnsCatalog(*columnsFileHandle, columnsAttributes, 2, "column-type", TypeInt, 4, 3);
+        insertColumnsCatalog(*columnsFileHandle, columnsAttributes, 2, "column-length", TypeInt, 4, 4);
+        insertColumnsCatalog(*columnsFileHandle, columnsAttributes, 2, "column-position", TypeInt, 4, 5);
 
-        rbfm.closeFile(tablesFileHandle);
-        rbfm.closeFile(columnsFileHandle);
         return 0;
     }
 
     RC RelationManager::deleteCatalog() {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
-        rbfm.closeFile(tablesFileHandle);
-        rbfm.closeFile(columnsFileHandle);
+
+        // Close the file handles if they exist in the cache
+        if (openFileHandles.find("Tables") != openFileHandles.end()) {
+            rbfm.closeFile(*openFileHandles["Tables"]);
+            delete openFileHandles["Tables"];
+            openFileHandles.erase("Tables");
+        }
+
+        if (openFileHandles.find("Columns") != openFileHandles.end()) {
+            rbfm.closeFile(*openFileHandles["Columns"]);
+            delete openFileHandles["Columns"];
+            openFileHandles.erase("Columns");
+        }
 
         // Attempt to destroy the "Tables" catalog file
         if (rbfm.destroyFile("Tables") != 0) {
@@ -422,7 +428,8 @@ namespace PeterDB {
     RC RelationManager::getAttributes(const std::string &tableName, std::vector<Attribute> &attrs) {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
         // Step 1: Open the "Tables" table
-        if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
+        FileHandle *tablesFileHandle;
+        if (getFileHandle("Tables", tablesFileHandle) != 0) {
             return -1;
         }
 
@@ -437,7 +444,6 @@ namespace PeterDB {
 
         if (scan("Tables", "table-name", EQ_OP, value, projectedAttributes, rmScanIterator) != 0) {
             std::cerr << "[DEBUG] Failed to scan 'Tables' table" << std::endl;
-            rbfm.closeFile(tablesFileHandle);
             return -1;
         }
         RID rid;
@@ -447,20 +453,17 @@ namespace PeterDB {
 
         if (rmScanIterator.getNextTuple(rid, data) == RM_EOF) {
             rmScanIterator.close();
-            rbfm.closeFile(tablesFileHandle);
             return -1; // Table not found
         }
 
         // Extract tableId
         int offset = 1; // Null-indicator size
         memcpy(&tableId, data + offset, sizeof(int));
-
         rmScanIterator.close();
-        // Step 4: Close "Tables" table
-        rbfm.closeFile(tablesFileHandle);
 
-        if (rbfm.openFile("Columns", columnsFileHandle) != 0) {
-            std::cerr << "[DEBUG] Failed to open 'Columns' table" << std::endl;
+        FileHandle *columnsFileHandle;
+        if (getFileHandle("Columns", columnsFileHandle) != 0) {
+            std::cerr << "[DEBUG] Failed to get file handle for 'Columns' table" << std::endl;
             return -1;
         }
 
@@ -468,7 +471,6 @@ namespace PeterDB {
         RM_ScanIterator columnScanIterator;
         std::vector<std::string> columnProjectedAttributes = {"column-name", "column-type", "column-length", "column-position"};;
         if (scan("Columns", "table-id", EQ_OP, &tableId, columnProjectedAttributes, columnScanIterator) != 0) {
-            rbfm.closeFile(columnsFileHandle);
             return -1;
         }
         // Step 7: Get the col-name, col-type, col-length, and col-position
@@ -505,7 +507,6 @@ namespace PeterDB {
             attrs.push_back(attr);
         }
         columnScanIterator.close();
-        rbfm.closeFile(columnsFileHandle);
 
         return 0;
     }
