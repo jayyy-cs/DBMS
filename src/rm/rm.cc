@@ -308,9 +308,9 @@ namespace PeterDB {
         return 0;
     }
 
-    RC RelationManager::deleteTable(const std::string &tableName) {
-        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+    RC RelationManager::deleteTable(const std::string &tableName) {\
 
+        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
         // Step 1: Open the "Tables" table
         if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
             return -1;
@@ -401,10 +401,19 @@ namespace PeterDB {
     }
 
     RC RelationManager::getAttributes(const std::string &tableName, std::vector<Attribute> &attrs) {
+        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+        // Open the "Tables" table
+        if (rbfm.openFile("Tables", tablesFileHandle) != 0) {
+            std::cout << "[DEBUG] Failed to open 'Tables' table" << std::endl;
+            return -1;
+        }
+        rbfm.closeFile(tablesFileHandle);
+
         return -1;
     }
 
     RC RelationManager::insertTuple(const std::string &tableName, const void *data, RID &rid) {
+        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
         return -1;
     }
 

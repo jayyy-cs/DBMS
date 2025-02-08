@@ -79,14 +79,12 @@ namespace PeterDB {
         /// Check if the file exists
         std::ifstream file(fileName, std::ios::binary);
         if (!file.is_open()) {
-            std::cout << "openFile File not exist" << std::endl;
             return -1;
         }
 
         // Prepare metadata to write to the hidden page (page 0)
         char *buffer = (char *)malloc(PAGE_SIZE);
         if (buffer == nullptr) {
-            std::cerr << "openFile Memory allocation failed" << std::endl;
             file.close();
             return -1; // Memory allocation failed
         }
@@ -95,7 +93,6 @@ namespace PeterDB {
         std::memset(buffer, 0, PAGE_SIZE); // Initialize buffer
         file.read(buffer, PAGE_SIZE);
         if (!file.good()) {
-            std::cerr << "openFile Read the hidden metadata page failed" << std::endl;
             free(buffer);
             file.close();
             return -1;
@@ -204,12 +201,10 @@ namespace PeterDB {
     RC FileHandle::readPage(PageNum pageNum, void *data) {
         // Validate the associated file and pageNum
         if (fileName.empty()) {
-            std::cout << "readPage Invalid file" << std::endl;
             return -1;
         }
 
         if (pageNum >= totalPages) {
-            std::cout << "readPage Invalid pageNumber" << std::endl;
             return -1;
         }
 
@@ -218,7 +213,6 @@ namespace PeterDB {
         // Open the file in binary read mode
         std::ifstream file(fileName, std::ios::binary);
         if (!file.is_open()) {
-            std::cout << "readPage File not exist" << std::endl;
             return -1; // Failed to open the file
         }
 
@@ -226,7 +220,6 @@ namespace PeterDB {
         file.seekg(actualPageNum * PAGE_SIZE, std::ios::beg);
         if (!file.good()) {
             file.close();
-            std::cout << "readPage Failed to seek to the page" << std::endl;
             return -1; // Failed to seek to the page
         }
 
@@ -234,7 +227,6 @@ namespace PeterDB {
         file.read(static_cast<char *>(data), PAGE_SIZE);
         if (!file.good()) {
             file.close();
-            std::cout << "readPage Failed to read the page" << std::endl;
             return -1; // Failed to read the page
         }
 
