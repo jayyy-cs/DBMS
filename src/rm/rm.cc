@@ -50,7 +50,13 @@ namespace PeterDB {
         columnsAttributes.push_back(attr);
     };
 
-    RelationManager::~RelationManager() = default;
+    RelationManager::~RelationManager() {
+        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+        for (auto &entry : openFileHandles) {
+            rbfm.closeFile(entry.second);
+        }
+        openFileHandles.clear();
+    };
 
     RelationManager::RelationManager(const RelationManager &) = default;
 
@@ -506,17 +512,36 @@ namespace PeterDB {
         return 0;
     }
 
+    RC RelationManager::getFileHandle(const std::string &tableName, FileHandle &fileHandle) {
+        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+
+        // Check if file is already open
+        if (openFileHandles.find(tableName) != openFileHandles.end()) {
+            fileHandle = openFileHandles[tableName];
+            return 0;
+        }
+
+        // If not open, open it and store in cache
+        if (rbfm.openFile(tableName, fileHandle) != 0) {
+            std::cerr << "[getFileHandle DEBUG] Failed to open table file: " << tableName << std::endl;
+            return -1;
+        }
+
+        openFileHandles[tableName] = fileHandle;
+        return 0;
+    }
+
     RC RelationManager::insertTuple(const std::string &tableName, const void *data, RID &rid) {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
         std::vector<Attribute> recordDescriptor;
+
         if (getAttributes(tableName, recordDescriptor) != 0) {
             std::cerr << "[DEBUG] Failed to get attributes for table: " << tableName << std::endl;
             return -1;
         }
 
         FileHandle fileHandle;
-        if (rbfm.openFile(tableName, fileHandle) != 0) {
-            std::cerr << "[insert DEBUG] Failed to open table file: " << tableName << std::endl;
+        if (getFileHandle(tableName, fileHandle) != 0) {
             return -1;
         }
 
@@ -524,9 +549,6 @@ namespace PeterDB {
         if (rc != 0) {
             std::cerr << "[DEBUG] Failed to insert record into table: " << tableName << std::endl;
         }
-
-        // Step 4: Close the table file
-        rbfm.closeFile(fileHandle);
 
         return rc;
     }
@@ -540,8 +562,7 @@ namespace PeterDB {
         }
 
         FileHandle fileHandle;
-        if (rbfm.openFile(tableName, fileHandle) != 0) {
-            std::cerr << "[deleteTuple DEBUG] Failed to open table file: " << tableName << std::endl;
+        if (getFileHandle(tableName, fileHandle) != 0) {
             return -1;
         }
 
@@ -549,9 +570,6 @@ namespace PeterDB {
         if (rc != 0) {
             std::cerr << "[DEBUG] Failed to insert record into table: " << tableName << std::endl;
         }
-
-        // Step 4: Close the table file
-        rbfm.closeFile(fileHandle);
 
         return rc;
     }
@@ -565,8 +583,7 @@ namespace PeterDB {
         }
 
         FileHandle fileHandle;
-        if (rbfm.openFile(tableName, fileHandle) != 0) {
-            std::cerr << "[updateTuple DEBUG] Failed to open table file: " << tableName << std::endl;
+        if (getFileHandle(tableName, fileHandle) != 0) {
             return -1;
         }
 
@@ -574,9 +591,6 @@ namespace PeterDB {
         if (rc != 0) {
             std::cerr << "[DEBUG] Failed to insert record into table: " << tableName << std::endl;
         }
-
-        // Step 4: Close the table file
-        rbfm.closeFile(fileHandle);
 
         return rc;
     }
@@ -590,8 +604,7 @@ namespace PeterDB {
         }
 
         FileHandle fileHandle;
-        if (rbfm.openFile(tableName, fileHandle) != 0) {
-            std::cerr << "[readTuple DEBUG] Failed to open table file: " << tableName << std::endl;
+        if (getFileHandle(tableName, fileHandle) != 0) {
             return -1;
         }
 
