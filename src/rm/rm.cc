@@ -645,21 +645,18 @@ namespace PeterDB {
             return -1;
         }
 
-        // Step 2: Open the file corresponding to the table
-        FileHandle fileHandle;
-        if (rbfm.openFile(tableName, fileHandle) != 0) {
-            std::cerr << "[readAttribute DEBUG] Failed to open table file: " << tableName << std::endl;
+        // Step 2: Retrieve the cached file handle
+        FileHandle *fileHandle = nullptr;
+        if (getFileHandle(tableName, fileHandle) != 0) {
+            std::cerr << "[readAttribute DEBUG] Failed to retrieve file handle for table: " << tableName << std::endl;
             return -1;
         }
 
         // Step 3: Read the specific attribute from the record
-        RC rc = rbfm.readAttribute(fileHandle, recordDescriptor, rid, attributeName, data);
+        RC rc = rbfm.readAttribute(*fileHandle, recordDescriptor, rid, attributeName, data);
         if (rc != 0) {
             std::cerr << "[readAttribute DEBUG] Failed to read attribute: " << attributeName << " from table: " << tableName << std::endl;
         }
-
-        // Step 4: Close the file
-        rbfm.closeFile(fileHandle);
 
         return rc;
     }
@@ -681,19 +678,15 @@ namespace PeterDB {
             fileHandle = &columnsFileHandle;
             recordDescriptor = columnsAttributes;
         } else {
-            //  Open the table file dynamically
-            FileHandle tempFileHandle;
-            if (rbfm.openFile(tableName, tempFileHandle) != 0) {
-                std::cerr << "[scan DEBUG3] Failed to open table file: " << tableName << std::endl;
+            // Retrieve file handle using caching mechanism
+            if (getFileHandle(tableName, fileHandle) != 0) {
+                std::cerr << "[scan DEBUG] Failed to retrieve file handle for table: " << tableName << std::endl;
                 return -1;
             }
-            fileHandle = new FileHandle(tempFileHandle); // Dynamically assign fileHandle
 
-            //  Retrieve the record descriptor
+            // Retrieve the record descriptor
             if (getAttributes(tableName, recordDescriptor) != 0) {
-                std::cerr << "[DEBUG] Failed to get attributes for table: " << tableName << std::endl;
-                rbfm.closeFile(tempFileHandle);
-                delete fileHandle;
+                std::cerr << "[scan DEBUG] Failed to get attributes for table: " << tableName << std::endl;
                 return -1;
             }
         }
@@ -704,10 +697,6 @@ namespace PeterDB {
 
         if (rc != 0) {
             std::cerr << "[DEBUG] Failed to initialize RBFM scan for table: " << tableName << std::endl;
-            if (tableName != "Tables" && tableName != "Columns") {
-                rbfm.closeFile(*fileHandle);
-                delete fileHandle;
-            }
             return rc;
         }
 
