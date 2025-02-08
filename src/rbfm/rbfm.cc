@@ -631,12 +631,6 @@ namespace PeterDB {
         memcpy(&recordEndOffset, pageBuffer + slotOffset, sizeof(unsigned));
         memcpy(&recordSize, pageBuffer + slotOffset + sizeof(unsigned), sizeof(unsigned));
 
-        // Validate the slot
-        if (recordEndOffset == 0 || recordSize == 0) {
-            free(pageBuffer);
-            return -1; // Slot is empty or invalid
-        }
-
         // Step 3: Handle tombstone (if applicable)
         if (recordSize == 0xFFFFFFFF) { // Tombstone marker
             RID newRID;
@@ -646,15 +640,11 @@ namespace PeterDB {
             return readAttribute(fileHandle, recordDescriptor, newRID, attributeName, data);
         }
 
-        // Step 4: Read the record
+         // Step 4: Locate the Record in the Page
         unsigned recordStartOffset = recordEndOffset - recordSize;
         char *recordData = pageBuffer + recordStartOffset;
 
-        unsigned nullIndicatorSize = ceil((double)recordDescriptor.size() / 8);
-        const char *nullIndicator = recordData;
-
-
-        /// Step 5: Find the attribute index
+        // Step 5: Locate the Attribute's Index in the Record Descriptor
         int attrIndex = -1;
         for (unsigned i = 0; i < recordDescriptor.size(); ++i) {
             if (recordDescriptor[i].name == attributeName) {
@@ -662,22 +652,25 @@ namespace PeterDB {
                 break;
             }
         }
-
         if (attrIndex == -1) {
             free(pageBuffer);
             return -1; // Attribute not found
         }
 
-        // Step 6: Check if the attribute is NULL
+        // Step 6: Parse the Null Indicator
+        unsigned nullIndicatorSize = ceil((double)recordDescriptor.size() / 8);
+        const char *nullIndicator = recordData;
+
+        // Check if the attribute is NULL
         if (nullIndicator[attrIndex / 8] & (1 << (7 - (attrIndex % 8)))) {
             char nullFlag = 1;
-            memcpy(data, &nullFlag, sizeof(char));
+            memcpy(data, &nullFlag, sizeof(char)); // Store NULL flag
             free(pageBuffer);
-            return 0;
+            return 0; // Attribute is NULL
         }
 
-        // Step 7: Locate the attribute's value
-        unsigned offset = nullIndicatorSize; // Start after null indicator
+        // Step 7: Locate the Attribute’s Value in the Record
+        unsigned offset = recordStartOffset + nullIndicatorSize; // Start after null-indicator
         for (unsigned i = 0; i < attrIndex; ++i) {
             if (!(nullIndicator[i / 8] & (1 << (7 - (i % 8))))) { // If not NULL
                 if (recordDescriptor[i].type == TypeInt || recordDescriptor[i].type == TypeReal) {
@@ -690,21 +683,27 @@ namespace PeterDB {
             }
         }
 
-        // Step 8: Extract the attribute value
+        char nullFlag = 0; // Initialize null-indicator as "not NULL"
+
+        // Copy the null-indicator to the output buffer
+        memcpy(data, &nullFlag, 1); // ✅ Store 1-byte null indicator
+
         if (recordDescriptor[attrIndex].type == TypeInt || recordDescriptor[attrIndex].type == TypeReal) {
-            memcpy(data, recordData + offset, sizeof(int)); // Copy 4 bytes for INT/REAL
+            // Copy 4 bytes of integer/real data after the null-indicator
+            memcpy((char *)data + 1, recordData + offset, sizeof(int)); // ✅ Corrected offset
         } else if (recordDescriptor[attrIndex].type == TypeVarChar) {
             unsigned varcharLength;
             memcpy(&varcharLength, recordData + offset, sizeof(unsigned)); // Get the length
             offset += sizeof(unsigned);
 
-            // Copy the length and the string
-            memcpy(data, &varcharLength, sizeof(unsigned));
-            memcpy((char *)data + sizeof(unsigned), recordData + offset, varcharLength);
+            // Copy the length and the actual varchar string into data
+            memcpy((char *)data + 1, &varcharLength, sizeof(unsigned)); // ✅ Store varchar length after null-indicator
+            memcpy((char *)data + 1 + sizeof(unsigned), recordData + offset, varcharLength); // ✅ Store actual string
         }
 
+        // Step 9: Cleanup and Return
         free(pageBuffer);
-        return 0;
+        return 0; // Success
     }
 
     RC RecordBasedFileManager::scan(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,

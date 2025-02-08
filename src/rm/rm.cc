@@ -613,7 +613,31 @@ namespace PeterDB {
 
     RC RelationManager::readAttribute(const std::string &tableName, const RID &rid, const std::string &attributeName,
                                       void *data) {
-        return -1;
+        RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
+        // Step 1: Retrieve the record descriptor for the table
+        std::vector<Attribute> recordDescriptor;
+        if (getAttributes(tableName, recordDescriptor) != 0) {
+            std::cerr << "[readAttribute DEBUG] Failed to get attributes for table: " << tableName << std::endl;
+            return -1;
+        }
+
+        // Step 2: Open the file corresponding to the table
+        FileHandle fileHandle;
+        if (rbfm.openFile(tableName, fileHandle) != 0) {
+            std::cerr << "[readAttribute DEBUG] Failed to open table file: " << tableName << std::endl;
+            return -1;
+        }
+
+        // Step 3: Read the specific attribute from the record
+        RC rc = rbfm.readAttribute(fileHandle, recordDescriptor, rid, attributeName, data);
+        if (rc != 0) {
+            std::cerr << "[readAttribute DEBUG] Failed to read attribute: " << attributeName << " from table: " << tableName << std::endl;
+        }
+
+        // Step 4: Close the file
+        rbfm.closeFile(fileHandle);
+
+        return rc;
     }
 
     RC RelationManager::scan(const std::string &tableName,
