@@ -613,28 +613,55 @@ namespace PeterDB {
                              const std::vector<std::string> &attributeNames,
                              RM_ScanIterator &rm_ScanIterator) {
         RecordBasedFileManager &rbfm = RecordBasedFileManager::instance();
-        FileHandle *fileHandle;
-        std::vector<Attribute> *recordDescriptor;
+        FileHandle *fileHandle = nullptr;
+        std::vector<Attribute> recordDescriptor;
 
         if (tableName == "Tables") {
             fileHandle = &tablesFileHandle;
-            recordDescriptor = &tablesAttributes;
+            recordDescriptor = tablesAttributes;
         } else if (tableName == "Columns") {
             fileHandle = &columnsFileHandle;
-            recordDescriptor = &columnsAttributes;
+            recordDescriptor = columnsAttributes;
         } else {
-            std::cout << "SCAN ONLY SUPPORT TABLES and COLUMNS FOR NOW!!!" << std::endl;
+            //  Open the table file dynamically
+            FileHandle tempFileHandle;
+            if (rbfm.openFile(tableName, tempFileHandle) != 0) {
+                std::cerr << "[DEBUG] Failed to open table file: " << tableName << std::endl;
+                return -1;
+            }
+            fileHandle = new FileHandle(tempFileHandle); // Dynamically assign fileHandle
+
+            //  Retrieve the record descriptor
+            if (getAttributes(tableName, recordDescriptor) != 0) {
+                std::cerr << "[DEBUG] Failed to get attributes for table: " << tableName << std::endl;
+                rbfm.closeFile(tempFileHandle);
+                delete fileHandle;
+                return -1;
+            }
         }
 
         // Initialize the RBFM scan iterator
         RBFM_ScanIterator rbfmScanIterator;
-        RC rc = rbfm.scan(*fileHandle, *recordDescriptor, conditionAttribute, compOp, value, attributeNames, rbfmScanIterator);
+        RC rc = rbfm.scan(*fileHandle, recordDescriptor, conditionAttribute, compOp, value, attributeNames, rbfmScanIterator);
+
         if (rc != 0) {
-            return rc; // Failed to initialize the RBFM scan
+            std::cerr << "[DEBUG] Failed to initialize RBFM scan for table: " << tableName << std::endl;
+            if (tableName != "Tables" && tableName != "Columns") {
+                rbfm.closeFile(*fileHandle);
+                delete fileHandle;
+            }
+            return rc;
         }
 
-        // Set up the RM_ScanIterator to use the RBFM_ScanIterator
+        // Step 3: Assign the RBFM scan iterator to the RM_ScanIterator
         rm_ScanIterator.rbfmScanIterator = std::move(rbfmScanIterator);
+
+        // Step 4: Close file handle if it was dynamically opened
+        if (tableName != "Tables" && tableName != "Columns") {
+            rbfm.closeFile(*fileHandle);
+            delete fileHandle;
+        }
+
         return 0;
     }
 
