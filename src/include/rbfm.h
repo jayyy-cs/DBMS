@@ -2,6 +2,7 @@
 #define _rbfm_h_
 
 #include <vector>
+#include <unordered_map>
 
 #include "pfm.h"
 
@@ -83,6 +84,8 @@ namespace PeterDB {
 
     class RecordBasedFileManager {
     public:
+        std::unordered_map<unsigned, unsigned> freeSpaceIndex;
+
         static RecordBasedFileManager &instance();                          // Access to the singleton instance
 
         RC createFile(const std::string &fileName);                         // Create a new record-based file

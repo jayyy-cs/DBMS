@@ -546,6 +546,7 @@ namespace PeterDB {
         // Check if file is already open
         if (openFileHandles.find(tableName) != openFileHandles.end()) {
             fileHandle = &openFileHandles[tableName];
+            std::cout << "File already opened before!" << std::endl;
             return 0;
         }
 

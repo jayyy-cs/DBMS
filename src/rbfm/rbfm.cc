@@ -102,7 +102,6 @@ namespace PeterDB {
 
         // Step 2: Locate a target page
         unsigned numPages = fileHandle.getNumberOfPages();
-        unsigned targetPage = 0;
         char *pageBuffer = (char *)malloc(PAGE_SIZE); // Allocate memory for page buffer
         if (pageBuffer == nullptr) {
             free(serializedRecord);
@@ -110,24 +109,19 @@ namespace PeterDB {
         }
         unsigned freeSpace = PAGE_SIZE - 2 * sizeof(unsigned), numSlots = 0;
 
-        // Look for a page with enough free space from the start of the file.
-        for (unsigned i = 0; i < numPages; ++i) {
-            if (fileHandle.readPage(i, pageBuffer) != 0) {
-                free(serializedRecord);
-                free(pageBuffer);
-                return -1;
-            }
-            // Read free space and number of slots
-            std::memcpy(&freeSpace, pageBuffer + PAGE_SIZE - sizeof(unsigned), sizeof(unsigned));
-            std::memcpy(&numSlots, pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), sizeof(unsigned));
+        // Step 2: Locate a target page using a free space index (unordered_map)
+        std::unordered_map<unsigned, unsigned>::iterator it;
+        unsigned targetPage = numPages;  // Default to a new page
 
-            if (freeSpace >= recordSize + 2 * sizeof(unsigned)) { // Record size + slot entry
-                targetPage = i;
-                break; // Use this page
+        for (it = freeSpaceIndex.begin(); it != freeSpaceIndex.end(); ++it) {
+            if (it->second >= recordSize + 2 * sizeof(unsigned)) {
+                targetPage = it->first;
+                freeSpace = it->second;
+                break;
             }
         }
 
-        // If no page has enough space, append a new page
+        // If no existing page has enough space, allocate a new page
         if (targetPage == numPages) {
             std::memset(pageBuffer, 0, PAGE_SIZE);
             freeSpace = PAGE_SIZE - 2 * sizeof(unsigned);
@@ -139,6 +133,16 @@ namespace PeterDB {
                 free(pageBuffer);
                 return -1;
             }
+            // Add new page to free space index
+            freeSpaceIndex[targetPage] = freeSpace;
+        } else {
+            if (fileHandle.readPage(targetPage, pageBuffer) != 0) {
+                free(serializedRecord);
+                free(pageBuffer);
+                return -1;
+            }
+            std::memcpy(&freeSpace, pageBuffer + PAGE_SIZE - sizeof(unsigned), sizeof(unsigned));
+            std::memcpy(&numSlots, pageBuffer + PAGE_SIZE - 2 * sizeof(unsigned), sizeof(unsigned));
         }
 
         // Step 3: Insert the record
