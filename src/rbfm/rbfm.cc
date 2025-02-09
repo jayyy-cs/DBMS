@@ -667,7 +667,7 @@ namespace PeterDB {
 
         // Check if the attribute is NULL
         if (nullIndicator[attrIndex / 8] & (1 << (7 - (attrIndex % 8)))) {
-            char nullFlag = (1 << (7 - (attrIndex % 8)));
+            char nullFlag = 0x80;
             memcpy(data, &nullFlag, sizeof(char)); // Store NULL flag
             free(pageBuffer);
             return 0; // Attribute is NULL
