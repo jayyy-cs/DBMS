@@ -19,4 +19,5 @@ For example, using breakpoints, step in/step out/step over, evaluate expressions
 - I use valgrind to check over each testcase and analyze the valgrind output. In this project there are just reachable memory, which I believe
 is from the test case.
   ![Valgrind result for pfm](pfmValgrind.png)
-  ![Valgrind result for ebfm](rbfmValgrind.png)
+  ![Valgrind result for rbfm](rbfmValgrind.png)
+  ![Valgrind result for rm](rmValgrind.png)
