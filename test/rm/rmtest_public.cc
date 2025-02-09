@@ -501,7 +501,6 @@ namespace PeterDBTesting {
         // Functions Tested for large tables:
         // 1. update tuple
         // 2. read tuple
-
         int numTuples = 5000;
         unsigned numTuplesToUpdate1 = 2000;
         unsigned numTuplesToUpdate2 = 2000;

@@ -466,6 +466,7 @@ namespace PeterDB {
         std::string fileName;
 
         if (rmScanIterator.getNextTuple(rid, data) == RM_EOF) {
+            std::cerr << "[getAttributes DEBUG] Get next tuple from 'Tables' table found nothing" << std::endl;
             rmScanIterator.close();
             rbfm.closeFile(tablesFileHandle);
             return -1; // Table not found
