@@ -563,17 +563,15 @@ namespace PeterDB {
                 return -1; // Failed to insert record on a new page
             }
 
-            // Modify the original record to store the tombstone (newRID)
-            std::memcpy(pageBuffer + recordStartOffset, &newRID.pageNum, sizeof(unsigned));
-            std::memcpy(pageBuffer + recordStartOffset + sizeof(unsigned), &newRID.slotNum, sizeof(unsigned));
+            char nullIndicator = 0x00; // Assuming a 1-byte null-indicator where the first field is NULL
+            std::memcpy(pageBuffer + recordStartOffset, &nullIndicator, sizeof(char)); // Store null-indicator
 
-            // Read back the stored values to verify (DELETE)
-            unsigned storedPageNum = 0, storedSlotNum = 0;
-            std::memcpy(&storedPageNum, pageBuffer + recordStartOffset, sizeof(unsigned));
-            std::memcpy(&storedSlotNum, pageBuffer + recordStartOffset + sizeof(unsigned), sizeof(unsigned));
+            // Store the new RID (pageNum and slotNum)
+            std::memcpy(pageBuffer + recordStartOffset + sizeof(char), &newRID.pageNum, sizeof(unsigned));
+            std::memcpy(pageBuffer + recordStartOffset + sizeof(char) + sizeof(unsigned), &newRID.slotNum, sizeof(unsigned));
 
             // Adjust the record size to 8 bytes
-            unsigned tombstoneSize = 8;
+            unsigned tombstoneSize = 9;
             unsigned shiftSize = recordSize - tombstoneSize;
 
             // Shift records to the left
@@ -926,7 +924,7 @@ namespace PeterDB {
         unsigned projectedNullIndicatorSize = ceil((double)projectedAttributes.size() / 8);
         char *projectedNullIndicator = (char *)data;
         memset(projectedNullIndicator, 0, projectedNullIndicatorSize); // Initialize null-indicator to 0
-;
+
         unsigned recordNullIndicatorSize = ceil((double)recordDescriptor.size() / 8);
         const char *recordNullIndicator = record;
 
@@ -964,7 +962,6 @@ namespace PeterDB {
                 projectedNullIndicator[i / 8] |= (1 << (7 - (i % 8)));
                 continue;
             }
-
 
             // Copy the attribute value into the output buffer
             if (recordDescriptor[attrIndex].type == TypeInt || recordDescriptor[attrIndex].type == TypeReal) {
