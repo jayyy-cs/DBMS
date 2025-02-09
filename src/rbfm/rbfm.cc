@@ -563,7 +563,7 @@ namespace PeterDB {
                 return -1; // Failed to insert record on a new page
             }
 
-            char nullIndicator = 0x00; // Assuming a 1-byte null-indicator where the first field is NULL
+            char nullIndicator = 0x80; // Assuming a 1-byte null-indicator where the first field is NULL
             std::memcpy(pageBuffer + recordStartOffset, &nullIndicator, sizeof(char)); // Store null-indicator
 
             // Store the new RID (pageNum and slotNum)
