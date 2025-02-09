@@ -936,7 +936,6 @@ namespace PeterDB {
         for (unsigned i = 0; i < projectedAttributes.size(); ++i) {
             // Find the index of the attribute in the recordDescriptor
             int attrIndex = -1;
-
             unsigned recordOffset = recordNullIndicatorSize;
 
             for (unsigned j = 0; j < recordDescriptor.size(); ++j) {
@@ -944,13 +943,14 @@ namespace PeterDB {
                     attrIndex = j;
                     break;
                 }
-
-                if (recordDescriptor[j].type == TypeInt || recordDescriptor[j].type == TypeReal) {
-                    recordOffset += sizeof(int);
-                } else if (recordDescriptor[j].type == TypeVarChar) {
-                    unsigned varcharLength;
-                    memcpy(&varcharLength, record + recordOffset, sizeof(unsigned));
-                    recordOffset += sizeof(unsigned) + varcharLength;
+                if (!(recordNullIndicator[j / 8] & (1 << (7 - (j % 8))))) {
+                    if (recordDescriptor[j].type == TypeInt || recordDescriptor[j].type == TypeReal) {
+                        recordOffset += sizeof(int);
+                    } else if (recordDescriptor[j].type == TypeVarChar) {
+                        unsigned varcharLength;
+                        memcpy(&varcharLength, record + recordOffset, sizeof(unsigned));
+                        recordOffset += sizeof(unsigned) + varcharLength;
+                    }
                 }
             }
 
