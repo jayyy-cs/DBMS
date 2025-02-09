@@ -246,6 +246,7 @@ namespace PeterDB {
         char *pageBuffer = (char *)malloc(PAGE_SIZE); // Allocate memory for page buffer
         if (pageBuffer == nullptr) return -1; // Check for allocation failure
         if (fileHandle.readPage(rid.pageNum, pageBuffer) != 0) {
+            std::cerr << "[readRecord ERROR] read PageNum failed." << std::endl;
             free(pageBuffer);
             return -1;
         }
@@ -261,6 +262,7 @@ namespace PeterDB {
 
         if (recordEndOffset == 0 || recordSize == 0) {
             free(pageBuffer);
+            std::cerr << "[readRecord ERROR] recordEndOffset == 0 || recordSize == 0" << std::endl;
             return -1;
         }
 
@@ -268,11 +270,16 @@ namespace PeterDB {
         if (recordSize == 0xFFFFFFFF) {
             // The current record is a tombstone, follow the pointer
             unsigned newPageNum = 0, newSlotNum = 0;
+            char nullIndicator = 0;
 
             // The tombstone contains the new RID
-            unsigned recordStartOffset = recordEndOffset - 2 * sizeof(unsigned); // At least two unsigned integers in RID
-            std::memcpy(&newPageNum, pageBuffer + recordStartOffset, sizeof(unsigned));
-            std::memcpy(&newSlotNum, pageBuffer + recordStartOffset + sizeof(unsigned), sizeof(unsigned));
+            unsigned recordStartOffset = recordEndOffset - (1 + 2 * sizeof(unsigned)); // (NullIndicator + 2 unsigned)
+
+            // Read the null-indicator
+            std::memcpy(&nullIndicator, pageBuffer + recordStartOffset, 1);
+
+            std::memcpy(&newPageNum, pageBuffer + recordStartOffset + 1, sizeof(unsigned));
+            std::memcpy(&newSlotNum, pageBuffer + recordStartOffset + 1 + sizeof(unsigned), sizeof(unsigned));
 
             // Follow the tombstone to the new RID and recursively call readRecord
             RID newRID;
@@ -487,11 +494,12 @@ namespace PeterDB {
         if (newRecordSize <= recordSize) {
             // --- Case 1: New record is shorter ---
             unsigned shiftSize = recordSize - newRecordSize;
+            std::cout << "Update record Case 1" << std::endl;
 
             // Shift records left to fill the space
             unsigned remainingDataSize = largestRecordEndOffset - recordEndOffset;
             if (remainingDataSize > 0) {
-                std::memmove(pageBuffer + recordStartOffset, pageBuffer + recordEndOffset, remainingDataSize);
+                std::memmove(pageBuffer + recordStartOffset + newRecordSize, pageBuffer + recordEndOffset, remainingDataSize);
 
                 // Update affected slot entries
                 for (unsigned i = 1; i <= numSlots; ++i) {
@@ -500,7 +508,7 @@ namespace PeterDB {
                     unsigned currentPosition = 0;
                     std::memcpy(&currentPosition, pageBuffer + currentSlotOffset, sizeof(unsigned));
 
-                    if (currentPosition > recordEndOffset) {
+                    if (currentPosition > recordStartOffset + newRecordSize) {
                         currentPosition -= shiftSize;
                         std::memcpy(pageBuffer + currentSlotOffset, &currentPosition, sizeof(unsigned));
                     }
@@ -511,7 +519,8 @@ namespace PeterDB {
             std::memcpy(pageBuffer + recordStartOffset, serializedRecord, newRecordSize);
 
             // Update the slot entry
-            std::memcpy(pageBuffer + slotOffset, &recordEndOffset, sizeof(unsigned));
+            unsigned newRecordEndOffset = recordStartOffset + newRecordSize;
+            std::memcpy(pageBuffer + slotOffset, &newRecordEndOffset, sizeof(unsigned));
             std::memcpy(pageBuffer + slotOffset + sizeof(unsigned), &newRecordSize, sizeof(unsigned));
 
             // Update metadata
@@ -521,7 +530,7 @@ namespace PeterDB {
         } else if (newRecordSize > recordSize && freeSpace >= (newRecordSize - recordSize)) {
             // --- Case 2: New record is longer but fits on the page ---
             unsigned shiftSize = newRecordSize - recordSize;
-
+            std::cout << "Update record Case 2" << std::endl;
             // Shift records right to make space for the new record
             unsigned remainingDataSize = largestRecordEndOffset - recordEndOffset;
             if (remainingDataSize > 0) {
@@ -554,7 +563,7 @@ namespace PeterDB {
 
         } else if (newRecordSize > recordSize && freeSpace < (newRecordSize - recordSize)) {
             // --- Case 3: Not enough space, record migration required ---
-
+            std::cout << "Update record Case 3" << std::endl;
             // Locate a new page for the migrated record
             RID newRID;
             if (insertRecord(fileHandle, recordDescriptor, data, newRID) != 0) {
@@ -563,7 +572,7 @@ namespace PeterDB {
                 return -1; // Failed to insert record on a new page
             }
 
-            char nullIndicator = 0x80; // Assuming a 1-byte null-indicator where the first field is NULL
+            char nullIndicator = 0x00; // Assuming a 1-byte null-indicator where the first field is NULL
             std::memcpy(pageBuffer + recordStartOffset, &nullIndicator, sizeof(char)); // Store null-indicator
 
             // Store the new RID (pageNum and slotNum)

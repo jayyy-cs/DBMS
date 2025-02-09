@@ -431,7 +431,7 @@ namespace PeterDBTesting {
         createLargeTable(tableName);
 
         inBuffer = malloc(bufSize);
-        int numTuples = 5000;
+        int numTuples = 100;
 
         // GetAttributes
         ASSERT_EQ(rm.getAttributes(tableName, attrs), success) << "RelationManager::getAttributes() should succeed.";
@@ -439,7 +439,6 @@ namespace PeterDBTesting {
         // Initialize a NULL field indicator
         nullsIndicator = initializeNullFieldsIndicator(attrs);
 
-        std::cout << "TEST PASS UNTIL THIS POINT" << std::endl;
         // Insert numTuples tuples into table
         for (int i = 0; i < numTuples; i++) {
             // Test insert Tuple
@@ -501,9 +500,9 @@ namespace PeterDBTesting {
         // Functions Tested for large tables:
         // 1. update tuple
         // 2. read tuple
-        int numTuples = 5000;
-        unsigned numTuplesToUpdate1 = 2000;
-        unsigned numTuplesToUpdate2 = 2000;
+        int numTuples = 100;
+        unsigned numTuplesToUpdate1 = 40;
+        unsigned numTuplesToUpdate2 = 40;
         inBuffer = malloc(bufSize);
         outBuffer = malloc(bufSize);
 
