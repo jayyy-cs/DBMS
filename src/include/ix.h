@@ -10,6 +10,48 @@
 # define IX_EOF (-1)  // end of the index scan
 
 namespace PeterDB {
+    class BTreeNode {
+    public:
+        bool isLeaf;
+        int keyCount;
+        std::vector<int> keys;
+        BTreeNode(bool leaf) : isLeaf(leaf), keyCount(0) {}
+        virtual ~BTreeNode() = default;
+    };
+
+    class BTreeLeafNode : public BTreeNode {
+    public:
+        std::vector<RID> rids;
+        BTreeLeafNode* nextLeaf;
+        BTreeLeafNode() : BTreeNode(true), nextLeaf(nullptr) {}
+    };
+
+    class BTreeInternalNode : public BTreeNode {
+    public:
+        std::vector<BTreeNode*> children;
+        BTreeInternalNode() : BTreeNode(false) {}
+    };
+
+    class BTree {
+    private:
+        BTreeNode* root;
+    public:
+        BTree();
+        ~BTree();
+        void insert(int key, const RID& rid);
+        void insertRecursive(BTreeNode* node, int key, const RID& rid, BTreeNode*& newChildEntry);
+        void deleteKey(int key);
+        bool search(int key, RID& rid);
+    private:
+        void splitLeafNode(BTreeLeafNode* leaf, BTreeNode*& newChildEntry);
+        void splitInternalNode(BTreeInternalNode* internal, BTreeNode*& newChildEntry);
+        void insertInternal(int key, BTreeNode* child, BTreeInternalNode* parent);
+        void deleteRecursive(BTreeNode* parent, BTreeNode* node, int key, BTreeNode*& oldChildEntry);
+        void handleUnderflow(BTreeNode* parent, BTreeNode* node, BTreeNode*& oldChildEntry);
+        void redistributeNodes(BTreeInternalNode* parent, BTreeNode* node, BTreeNode* sibling, int index);
+        void mergeNodes(BTreeInternalNode* parent, BTreeNode* node, BTreeNode* sibling, int index);
+    };
+
     class IX_ScanIterator;
 
     class IXFileHandle;
@@ -49,6 +91,8 @@ namespace PeterDB {
         // Print the B+ tree in pre-order (in a JSON record format)
         RC printBTree(IXFileHandle &ixFileHandle, const Attribute &attribute, std::ostream &out) const;
 
+        void printBTreeHelper(BTreeNode* node, const Attribute &attribute, std::ostringstream &out) const;
+
     protected:
         IndexManager() = default;                                                   // Prevent construction
         ~IndexManager() = default;                                                  // Prevent unwanted destruction
@@ -75,11 +119,7 @@ namespace PeterDB {
 
     class IXFileHandle {
     public:
-
-        // variables to keep counter for each operation
-        unsigned ixReadPageCounter;
-        unsigned ixWritePageCounter;
-        unsigned ixAppendPageCounter;
+        FileHandle fileHandle;
 
         // Constructor
         IXFileHandle();
