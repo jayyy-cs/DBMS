@@ -1,5 +1,6 @@
 #include <random>
 
+
 #include "src/include/ix.h"
 #include "test/utils/ix_test_utils.h"
 
@@ -81,6 +82,142 @@ namespace PeterDBTesting {
 
         validateTree(stream, 1, 1, 0, PAGE_SIZE / 10 / 2, true);
 
+    }
+
+    TEST_F(IX_Test, insert_two_entries_no_split) {
+        // Step 1: Define attributes and keys
+        int key1 = 100;
+        int key2 = 200;
+        rid.pageNum = 500;
+        rid.slotNum = 20;
+        PeterDB::RID rid2 = {600, 30};  // Second entry RID
+
+        // Step 2: Collect counters before inserting
+        ASSERT_EQ(ixFileHandle.collectCounterValues(rc, wc, ac), success)
+            << "indexManager::collectCounterValues() should succeed.";
+
+        // Step 3: Insert first entry (initializes the tree)
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key1, rid), success)
+            << "indexManager::insertEntry() should succeed for first entry.";
+
+        // Step 4: Insert second entry (should go into the same leaf node)
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key2, rid2), success)
+            << "indexManager::insertEntry() should succeed for second entry.";
+
+        // Step 5: Collect counters after insertion
+        ASSERT_EQ(ixFileHandle.collectCounterValues(rcAfter, wcAfter, acAfter), success)
+            << "indexManager::collectCounterValues() should succeed.";
+
+        // Step 6: Validate disk operations
+        EXPECT_IN_RANGE(rcAfter - rc, 0, 2); // Read up to 2 pages (root + leaf)
+        EXPECT_IN_RANGE(wcAfter - wc, 0, 2); // Writes to leaf node, root page remains
+        EXPECT_EQ(acAfter - ac, 2); // One for root pointer, one for the first leaf node
+
+        EXPECT_GE(getFileSize(indexFileName) / PAGE_SIZE, 2)
+            << "File size should get increased to at least 2 pages.";
+        EXPECT_EQ(getFileSize(indexFileName) % PAGE_SIZE, 0)
+            << "File should be based on PAGE_SIZE.";
+
+        // Step 7: Print B+ Tree structure
+        std::stringstream stream;
+        ASSERT_EQ(ix.printBTree(ixFileHandle, ageAttr, stream), success)
+            << "indexManager::printBTree() should succeed.";
+
+        // Step 8: Validate B+ Tree structure
+        validateTree(stream, 2, 2, 0, PAGE_SIZE / 10 / 2, true);
+    }
+
+    TEST_F(IX_Test, insert_three_entries_leaf_split) {
+        // Step 1: Define attributes and keys
+        int key1 = 100, key2 = 200, key3 = 300;
+        rid.pageNum = 500;
+        rid.slotNum = 20;
+        PeterDB::RID rid2 = {600, 30};
+        PeterDB::RID rid3 = {700, 40}; // Third entry RID
+
+
+        // Step 2: Insert first two entries (no split)
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key1, rid), success)
+            << "First insert should succeed.";
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key2, rid2), success)
+            << "Second insert should succeed.";
+
+        // Step 4: Insert third entry (causes leaf split)
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key3, rid3), success)
+            << "Third insert should cause a leaf split.";
+
+        // Step 6: Validate tree structure
+        std::stringstream stream;
+        std::cout << "Check here" << std::endl;
+        ASSERT_EQ(ix.printBTree(ixFileHandle, ageAttr, stream), success)
+            << "indexManager::printBTree() should succeed.";
+
+        validateTree(stream, 3, 3, 1, PAGE_SIZE / 10 / 2, true);
+    }
+
+    TEST_F(IX_Test, add_rid_to_key) {
+        // Step 1: Define attributes and keys
+        int key1 = 100, key2 = 200, key3 = 300;
+        rid.pageNum = 500;
+        rid.slotNum = 20;
+        PeterDB::RID rid2 = {600, 30};
+        PeterDB::RID rid3 = {700, 40};
+        PeterDB::RID rid4 = {650, 20};
+        PeterDB::RID rid5 = {150, 11};
+        PeterDB::RID rid6 = {7, 12};
+
+
+        // Step 2: Insert first two entries (no split)
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key1, rid), success)
+            << "First insert should succeed.";
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key2, rid2), success)
+            << "Second insert should succeed.";
+
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key3, rid3), success)
+            << "Third insert should cause a leaf split.";
+
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key3, rid4), success);
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key3, rid5), success);
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key1, rid6), success);
+        // Step 6: Validate tree structure
+        std::stringstream stream;
+
+        ASSERT_EQ(ix.printBTree(ixFileHandle, ageAttr, stream), success)
+            << "indexManager::printBTree() should succeed.";
+
+        validateTree(stream, 3, 6, 1, PAGE_SIZE / 10 / 2, true);
+    }
+
+    TEST_F(IX_Test, four_entries_leaf_split_same_height) {
+        // Step 1: Define attributes and keys
+        int key1 = 100, key2 = 200, key3 = 300, key4 = 400;
+        rid.pageNum = 500;
+        rid.slotNum = 20;
+        PeterDB::RID rid2 = {600, 30};
+        PeterDB::RID rid3 = {700, 40};
+        PeterDB::RID rid4 = {800, 10};
+
+
+        // Step 2: Insert first two entries (no split)
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key1, rid), success)
+            << "First insert should succeed.";
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key2, rid2), success)
+            << "Second insert should succeed.";
+
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key3, rid3), success)
+            << "Third insert should cause a leaf split.";
+
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key4, rid4), success)
+            << "Third insert should cause a leaf split.";
+
+        // Step 6: Validate tree structure
+        std::stringstream stream;
+        ASSERT_EQ(ix.printBTree(ixFileHandle, ageAttr, stream), success)
+            << "indexManager::printBTree() should succeed.";
+
+        std::cout << "CEHCK IF TEST PASSED PrintBTree" << std::endl;
+
+        validateTree(stream, 4, 4, 1, PAGE_SIZE / 10 / 2, true);
     }
 
     TEST_F(IX_Test, insert_one_entry_and_scan) {

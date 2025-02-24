@@ -3,58 +3,34 @@
 
 #include <vector>
 #include <string>
+#include <iostream>
+#include <algorithm>
+
 
 #include "pfm.h"
 #include "rbfm.h" // for some type declarations only, e.g., RID and Attribute
 
 # define IX_EOF (-1)  // end of the index scan
+# define ORDER 2  // Maximum keys per B+ Tree node
 
 namespace PeterDB {
-    class BTreeNode {
-    public:
-        bool isLeaf;
-        int keyCount;
-        std::vector<int> keys;
-        BTreeNode(bool leaf) : isLeaf(leaf), keyCount(0) {}
-        virtual ~BTreeNode() = default;
-    };
-
-    class BTreeLeafNode : public BTreeNode {
-    public:
-        std::vector<RID> rids;
-        BTreeLeafNode* nextLeaf;
-        BTreeLeafNode() : BTreeNode(true), nextLeaf(nullptr) {}
-    };
-
-    class BTreeInternalNode : public BTreeNode {
-    public:
-        std::vector<BTreeNode*> children;
-        BTreeInternalNode() : BTreeNode(false) {}
-    };
-
-    class BTree {
-    private:
-        BTreeNode* root;
-    public:
-        BTree();
-        ~BTree();
-        void insert(int key, const RID& rid);
-        void insertRecursive(BTreeNode* node, int key, const RID& rid, BTreeNode*& newChildEntry);
-        void deleteKey(int key);
-        bool search(int key, RID& rid);
-    private:
-        void splitLeafNode(BTreeLeafNode* leaf, BTreeNode*& newChildEntry);
-        void splitInternalNode(BTreeInternalNode* internal, BTreeNode*& newChildEntry);
-        void insertInternal(int key, BTreeNode* child, BTreeInternalNode* parent);
-        void deleteRecursive(BTreeNode* parent, BTreeNode* node, int key, BTreeNode*& oldChildEntry);
-        void handleUnderflow(BTreeNode* parent, BTreeNode* node, BTreeNode*& oldChildEntry);
-        void redistributeNodes(BTreeInternalNode* parent, BTreeNode* node, BTreeNode* sibling, int index);
-        void mergeNodes(BTreeInternalNode* parent, BTreeNode* node, BTreeNode* sibling, int index);
-    };
 
     class IX_ScanIterator;
 
     class IXFileHandle;
+    struct BTreePage {
+        bool isLeaf;        // 4 bytes (indicates if it's a leaf)
+        int keyCount;       // 4 bytes (number of keys in this node)
+        int parentPage;     // 4 bytes (page ID of parent, -1 if root)
+
+        // Internal nodes:
+        int keys[ORDER + 1];    // Stores keys +1 for temp. overflow
+        int children[ORDER + 2]; // Stores child page numbers +1 for temp. overflow
+
+        // Leaf nodes:
+        std::vector<RID> ridList[ORDER + 1];
+        int nextLeaf;       // Page number of the next leaf node (-1 if last)
+    };
 
     class IndexManager {
 
@@ -90,8 +66,9 @@ namespace PeterDB {
 
         // Print the B+ tree in pre-order (in a JSON record format)
         RC printBTree(IXFileHandle &ixFileHandle, const Attribute &attribute, std::ostream &out) const;
+        RC printBTreeHelper(IXFileHandle &ixFileHandle, int pageNum, const Attribute &attribute, std::ostringstream &jsonOut) const;
+        RC insertIntoParent(IXFileHandle &ixFileHandle, int parentPage, int promoteKey, int newChildPage);
 
-        void printBTreeHelper(BTreeNode* node, const Attribute &attribute, std::ostringstream &out) const;
 
     protected:
         IndexManager() = default;                                                   // Prevent construction
@@ -117,9 +94,9 @@ namespace PeterDB {
         RC close();
     };
 
-    class IXFileHandle {
+    class IXFileHandle : public FileHandle {
     public:
-        FileHandle fileHandle;
+        int rootPage; // Stores the root page number
 
         // Constructor
         IXFileHandle();
@@ -129,7 +106,6 @@ namespace PeterDB {
 
         // Put the current counter values of associated PF FileHandles into variables
         RC collectCounterValues(unsigned &readPageCount, unsigned &writePageCount, unsigned &appendPageCount);
-
     };
 }// namespace PeterDB
 #endif // _ix_h_
