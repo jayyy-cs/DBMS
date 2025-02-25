@@ -58,7 +58,9 @@ namespace PeterDB {
         if (attribute.type == TypeInt) {
             return Key(*(int *)key);
         } else if (attribute.type == TypeReal) {
-            return Key(*(float *)key);
+            float value;
+            memcpy(&value, key, sizeof(float));
+            return Key(value);
         } else if (attribute.type == TypeVarChar) {
             int strLen;
             memcpy(&strLen, key, sizeof(int));
@@ -514,10 +516,7 @@ namespace PeterDB {
             } else if (attribute.type == TypeReal) {
                 keyStream << node->keys[i].floatKey;
             } else if (attribute.type == TypeVarChar) {
-                int length;
-                memcpy(&length, node->keys[i].varcharKey, sizeof(int));  // Extract the 4-byte length
-                std::string keyStr(node->keys[i].varcharKey + sizeof(int), length);
-                jsonOut << keyStr;
+                keyStream << node->keys[i].varcharKey;
             }
 
             // **If Leaf Node, Print RIDs with Key**
