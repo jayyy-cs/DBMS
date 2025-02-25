@@ -54,9 +54,24 @@ namespace PeterDB {
         return PagedFileManager::instance().closeFile(ixFileHandle);
     }
 
+    Key IndexManager::convertToKey(const Attribute &attribute, const void *key) {
+        if (attribute.type == TypeInt) {
+            return Key(*(int *)key);
+        } else if (attribute.type == TypeReal) {
+            return Key(*(float *)key);
+        } else if (attribute.type == TypeVarChar) {
+            int strLen;
+            memcpy(&strLen, key, sizeof(int));
+            return Key((char *)key + sizeof(int), strLen);
+        }
+        return Key(0); // Default case
+    }
+
     RC IndexManager::insertEntry(IXFileHandle &ixFileHandle, const Attribute &attribute, const void *key, const RID &rid) {
         void *pageData = malloc(PAGE_SIZE);
         if (!pageData) return -1;
+
+        Key newKey = convertToKey(attribute, key);
 
         // **Case 1: Empty Tree**
         if (ixFileHandle.getNumberOfPages() == 0) {
@@ -78,7 +93,7 @@ namespace PeterDB {
             leafNode->parentPage = -1;
 
             // **Store Key in First Position**
-            leafNode->keys[0] = *(int *)key;
+            leafNode->keys[0] = newKey;
             leafNode->ridList[0].push_back(rid);  // **Store first RID in list**
 
             if (ixFileHandle.appendPage(pageData) != 0) {
@@ -107,7 +122,7 @@ namespace PeterDB {
 
             // **Find the correct child pointer to follow**
             int i = 0;
-            while (i < node->keyCount && node->keys[i] < *(int *)key) {
+            while (i < node->keyCount && node->keys[i] < newKey) {
                 i++;
             }
             currentPage = node->children[i];  // Follow the correct child
@@ -118,7 +133,7 @@ namespace PeterDB {
 
         // **Search if Key Exists**
         for (int i = 0; i < leafNode->keyCount; i++) {
-            if (leafNode->keys[i] == *(int *)key) {
+            if (leafNode->keys[i] == newKey) {
                 leafNode->ridList[i].push_back(rid);  // **Append RID to existing key**
                 if (ixFileHandle.writePage(currentPage, pageData) != 0) {
                     free(pageData);
@@ -133,14 +148,14 @@ namespace PeterDB {
         if (leafNode->keyCount < ORDER) {
             // **Find correct position to insert**
             int i = leafNode->keyCount - 1;
-            while (i >= 0 && leafNode->keys[i] > *(int *)key) {
+            while (i >= 0 && newKey < leafNode->keys[i]) {
                 leafNode->keys[i + 1] = leafNode->keys[i];
                 leafNode->ridList[i + 1] = std::move(leafNode->ridList[i]);
                 i--;
             }
 
             // **Insert Key and RID**
-            leafNode->keys[i + 1] = *(int *)key;
+            leafNode->keys[i + 1] = newKey;
             leafNode->ridList[i + 1].push_back(rid);  // Store RID in list
             leafNode->keyCount++;
 
@@ -165,12 +180,12 @@ namespace PeterDB {
 
         // **Insert Key First Before Splitting**
         int i = leafNode->keyCount - 1;
-        while (i >= 0 && leafNode->keys[i] > *(int *)key) {
+        while (i >= 0 && newKey < leafNode->keys[i]) {
             leafNode->keys[i + 1] = leafNode->keys[i];
             leafNode->ridList[i + 1] = std::move(leafNode->ridList[i]);
             i--;
         }
-        leafNode->keys[i + 1] = *(int *)key;
+        leafNode->keys[i + 1] = newKey;
         leafNode->ridList[i + 1].push_back(rid);
         leafNode->keyCount++;
 
@@ -207,7 +222,7 @@ namespace PeterDB {
         }
 
         // **Step 5: Promote First Key of L2**
-        int promoteKey = newLeaf->keys[0];
+        Key promoteKey = newLeaf->keys[0];
         int newLeafPageNum = ixFileHandle.getNumberOfPages() - 1;
 
         if (originalParentPage == -1) {  // If Leaf is Root, Create New Root
@@ -242,7 +257,7 @@ namespace PeterDB {
         return 0;
     }
 
-    RC IndexManager::insertIntoParent(IXFileHandle &ixFileHandle, int parentPage, int promoteKey, int newChildPage) {
+    RC IndexManager::insertIntoParent(IXFileHandle &ixFileHandle, int parentPage, Key promoteKey, int newChildPage) {
         void *pageData = malloc(PAGE_SIZE);
         if (!pageData) return -1;
 
@@ -255,7 +270,7 @@ namespace PeterDB {
 
         // **Step 2: Insert `promoteKey` into Parent Node**
         int i = parentNode->keyCount - 1;
-        while (i >= 0 && parentNode->keys[i] > promoteKey) {
+        while (i >= 0 && promoteKey < parentNode->keys[i]) {
             parentNode->keys[i + 1] = parentNode->keys[i];  // Shift keys right
             parentNode->children[i + 2] = parentNode->children[i + 1];  // Shift children right
             i--;
@@ -277,8 +292,6 @@ namespace PeterDB {
         }
 
         if (parentPage == ixFileHandle.rootPage) {
-            std::cout << "Splitting the root node!" << std::endl;
-
             void *newPageData = malloc(PAGE_SIZE);
             if (!newPageData) {
                 free(pageData);
@@ -291,7 +304,7 @@ namespace PeterDB {
 
             // **Step 5: Split the Parent Node**
             int mid = parentNode->keyCount / 2;
-            int promoteNewKey = parentNode->keys[mid];
+            Key promoteNewKey = parentNode->keys[mid];
 
             // **Move the right half to new parent node**
             int newParentKeyCount = parentNode->keyCount - mid - 1; // Right half keys
@@ -376,7 +389,6 @@ namespace PeterDB {
             free(pageData);
             return 0;
         } else {
-            std::cout << "Splitting a non-root internal node!" << std::endl;
 
             void *newPageData = malloc(PAGE_SIZE);
             if (!newPageData) {
@@ -390,7 +402,7 @@ namespace PeterDB {
 
             // **Step 5: Split the Parent Node**
             int mid = parentNode->keyCount / 2;
-            int promoteNewKey = parentNode->keys[mid];
+            Key promoteNewKey = parentNode->keys[mid];
 
             // **Move the right half to newRightParent**
             int newParentKeyCount = parentNode->keyCount - mid - 1;
@@ -498,16 +510,14 @@ namespace PeterDB {
 
             std::ostringstream keyStream;
             if (attribute.type == TypeInt) {
-                keyStream << node->keys[i];
+                keyStream << node->keys[i].intKey;
             } else if (attribute.type == TypeReal) {
-                float key;
-                memcpy(&key, &node->keys[i], sizeof(float));
-                keyStream << key;
+                keyStream << node->keys[i].floatKey;
             } else if (attribute.type == TypeVarChar) {
                 int length;
-                memcpy(&length, &node->keys[i], sizeof(int));
-                std::string keyStr(reinterpret_cast<const char*>(&node->keys[i]) + sizeof(int), length);
-                keyStream << keyStr;
+                memcpy(&length, node->keys[i].varcharKey, sizeof(int));  // Extract the 4-byte length
+                std::string keyStr(node->keys[i].varcharKey + sizeof(int), length);
+                jsonOut << keyStr;
             }
 
             // **If Leaf Node, Print RIDs with Key**

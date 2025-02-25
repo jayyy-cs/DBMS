@@ -4,7 +4,7 @@
 #include <vector>
 #include <string>
 #include <iostream>
-#include <algorithm>
+#include <cstring>
 
 
 #include "pfm.h"
@@ -18,13 +18,51 @@ namespace PeterDB {
     class IX_ScanIterator;
 
     class IXFileHandle;
+
+    enum KeyType { TYPE_INT, TYPE_REAL, TYPE_VARCHAR };
+
+    struct Key {
+        KeyType type;
+        union {
+            int intKey;
+            float floatKey;
+            char varcharKey[100];  // Fixed size VARCHAR (adjust as needed)
+        };
+        int varcharLength;  // Only used when type == TYPE_VARCHAR
+
+        Key(int value) : type(TYPE_INT), intKey(value), varcharLength(0) {}
+
+        Key(float value) : type(TYPE_REAL), floatKey(value), varcharLength(0) {}
+
+        Key(const char* str, int len) : type(TYPE_VARCHAR), varcharLength(len) {
+            memset(varcharKey, 0, sizeof(varcharKey));
+            memcpy(varcharKey, str, len > 99 ? 99 : len);
+        }
+
+        bool operator<(const Key& other) const {
+            if (type != other.type) return false;
+            if (type == TYPE_INT) return intKey < other.intKey;
+            if (type == TYPE_REAL) return floatKey < other.floatKey;
+            if (type == TYPE_VARCHAR) return strncmp(varcharKey, other.varcharKey, 100) < 0;
+            return false;
+        }
+
+        bool operator==(const Key& other) const {
+            if (type != other.type) return false;
+            if (type == TYPE_INT) return intKey == other.intKey;
+            if (type == TYPE_REAL) return floatKey == other.floatKey;
+            if (type == TYPE_VARCHAR) return strncmp(varcharKey, other.varcharKey, 100) == 0;
+            return false;
+        }
+    };
+
     struct BTreePage {
         bool isLeaf;        // 4 bytes (indicates if it's a leaf)
         int keyCount;       // 4 bytes (number of keys in this node)
         int parentPage;     // 4 bytes (page ID of parent, -1 if root)
 
         // Internal nodes:
-        int keys[ORDER + 1];    // Stores keys +1 for temp. overflow
+        Key keys[ORDER + 1];    // Stores keys +1 for temp. overflow
         int children[ORDER + 2]; // Stores child page numbers +1 for temp. overflow
 
         // Leaf nodes:
@@ -67,7 +105,8 @@ namespace PeterDB {
         // Print the B+ tree in pre-order (in a JSON record format)
         RC printBTree(IXFileHandle &ixFileHandle, const Attribute &attribute, std::ostream &out) const;
         RC printBTreeHelper(IXFileHandle &ixFileHandle, int pageNum, const Attribute &attribute, std::ostringstream &jsonOut) const;
-        RC insertIntoParent(IXFileHandle &ixFileHandle, int parentPage, int promoteKey, int newChildPage);
+        RC insertIntoParent(IXFileHandle &ixFileHandle, int parentPage, Key promoteKey, int newChildPage);
+        Key convertToKey(const Attribute &attribute, const void *key);
 
 
     protected:
