@@ -20,27 +20,29 @@ namespace PeterDB {
     class IXFileHandle;
 
     enum KeyType { TYPE_INT, TYPE_REAL, TYPE_VARCHAR };
-
     struct Key {
         KeyType type;
         union {
             int intKey;
             float floatKey;
+            char varcharKey[100];  // Fixed size VARCHAR (adjust as needed)
         };
         int varcharLength;  // Only used when type == TYPE_VARCHAR
-        std::string varcharKey;
 
         Key(int value) : type(TYPE_INT), intKey(value), varcharLength(0) {}
 
         Key(float value) : type(TYPE_REAL), floatKey(value), varcharLength(0) {}
 
-        Key(const char* str, int len) : type(TYPE_VARCHAR), varcharLength(len), varcharKey(str, len) {}
+        Key(const char* str, int len) : type(TYPE_VARCHAR), varcharLength(len) {
+            memset(varcharKey, 0, sizeof(varcharKey));
+            memcpy(varcharKey, str, len > 99 ? 99 : len);
+        }
 
         bool operator<(const Key& other) const {
             if (type != other.type) return false;
             if (type == TYPE_INT) return intKey < other.intKey;
             if (type == TYPE_REAL) return floatKey < other.floatKey;
-            if (type == TYPE_VARCHAR) return varcharKey < other.varcharKey;
+            if (type == TYPE_VARCHAR) return strncmp(varcharKey, other.varcharKey, 100) < 0;
             return false;
         }
 
@@ -48,7 +50,7 @@ namespace PeterDB {
             if (type != other.type) return false;
             if (type == TYPE_INT) return intKey == other.intKey;
             if (type == TYPE_REAL) return floatKey == other.floatKey;
-            if (type == TYPE_VARCHAR) return varcharKey == other.varcharKey;
+            if (type == TYPE_VARCHAR) return strncmp(varcharKey, other.varcharKey, 100) == 0;
             return false;
         }
     };

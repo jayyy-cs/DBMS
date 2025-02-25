@@ -57,7 +57,6 @@ namespace PeterDBTesting {
         // collect counters
         ASSERT_EQ(ixFileHandle.collectCounterValues(rc, wc, ac), success)
                                     << "indexManager::collectCounterValues() should succeed.";
-
         // insert entry
         ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key, rid), success)
                                     << "indexManager::insertEntry() should succeed.";
@@ -74,6 +73,8 @@ namespace PeterDBTesting {
 
         EXPECT_GE(getFileSize(indexFileName) / PAGE_SIZE, 2) << "File size should get increased.";
         EXPECT_EQ(getFileSize(indexFileName) % PAGE_SIZE, 0) << "File should be based on PAGE_SIZE.";
+
+
 
         // print BTree, by this time the BTree should have only one node
         std::stringstream stream;
