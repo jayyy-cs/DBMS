@@ -86,8 +86,8 @@ namespace PeterDBTesting {
 
     TEST_F(IX_Test, insert_two_entries_no_split) {
         // Step 1: Define attributes and keys
-        int key1 = 100;
-        int key2 = 200;
+        int key1 = 200;
+        int key2 = 100;
         rid.pageNum = 500;
         rid.slotNum = 20;
         PeterDB::RID rid2 = {600, 30};  // Second entry RID
@@ -129,7 +129,7 @@ namespace PeterDBTesting {
 
     TEST_F(IX_Test, insert_three_entries_leaf_split) {
         // Step 1: Define attributes and keys
-        int key1 = 100, key2 = 200, key3 = 300;
+        int key1 = 300, key2 = 200, key3 = 400;
         rid.pageNum = 500;
         rid.slotNum = 20;
         PeterDB::RID rid2 = {600, 30};
@@ -148,7 +148,6 @@ namespace PeterDBTesting {
 
         // Step 6: Validate tree structure
         std::stringstream stream;
-        std::cout << "Check here" << std::endl;
         ASSERT_EQ(ix.printBTree(ixFileHandle, ageAttr, stream), success)
             << "indexManager::printBTree() should succeed.";
 
@@ -190,7 +189,7 @@ namespace PeterDBTesting {
 
     TEST_F(IX_Test, four_entries_leaf_split_same_height) {
         // Step 1: Define attributes and keys
-        int key1 = 100, key2 = 200, key3 = 300, key4 = 400;
+        int key1 = 400, key2 = 300, key3 = 200, key4 = 100;
         rid.pageNum = 500;
         rid.slotNum = 20;
         PeterDB::RID rid2 = {600, 30};
@@ -215,9 +214,77 @@ namespace PeterDBTesting {
         ASSERT_EQ(ix.printBTree(ixFileHandle, ageAttr, stream), success)
             << "indexManager::printBTree() should succeed.";
 
-        std::cout << "CEHCK IF TEST PASSED PrintBTree" << std::endl;
-
         validateTree(stream, 4, 4, 1, PAGE_SIZE / 10 / 2, true);
+    }
+
+    TEST_F(IX_Test, five_entry_split_internal_node) {
+        // Step 1: Define attributes and keys
+        int key1 = 100, key2 = 200, key3 = 300, key4 = 400, key5 = 500;
+        rid.pageNum = 500;
+        rid.slotNum = 20;
+        PeterDB::RID rid2 = {600, 30};
+        PeterDB::RID rid3 = {700, 40};
+        PeterDB::RID rid4 = {800, 10};
+        PeterDB::RID rid5 = {1, 11};
+
+
+        // Step 2: Insert first two entries (no split)
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key1, rid), success)
+            << "First insert should succeed.";
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key2, rid2), success)
+            << "Second insert should succeed.";
+
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key3, rid3), success)
+            << "Third insert should cause a leaf split.";
+
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key4, rid4), success);
+
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key5, rid5), success);
+
+        // Step 6: Validate tree structure
+        std::stringstream stream;
+        ASSERT_EQ(ix.printBTree(ixFileHandle, ageAttr, stream), success)
+            << "indexManager::printBTree() should succeed.";
+
+
+        validateTree(stream, 5, 5, 2, PAGE_SIZE / 10 / 2, true);
+    }
+
+    TEST_F(IX_Test, seven_insertions_general_parent_overflow) {
+        // Step 1: Define attributes and keys
+        int key1 = 700, key2 = 600, key3 = 500, key4 = 400, key5 = 300, key6 = 200, key7 = 100;
+        rid.pageNum = 500;
+        rid.slotNum = 20;
+        PeterDB::RID rid2 = {600, 30};
+        PeterDB::RID rid3 = {700, 40};
+        PeterDB::RID rid4 = {800, 10};
+        PeterDB::RID rid5 = {1, 11};
+        PeterDB::RID rid6 = {3, 22};
+        PeterDB::RID rid7 = {4, 55};
+
+
+        // Step 2: Insert first two entries (no split)
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key1, rid), success)
+            << "First insert should succeed.";
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key2, rid2), success)
+            << "Second insert should succeed.";
+
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key3, rid3), success)
+            << "Third insert should cause a leaf split.";
+
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key4, rid4), success);
+
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key5, rid5), success);
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key6, rid6), success);
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key7, rid7), success);
+
+        // Step 6: Validate tree structure
+        std::stringstream stream;
+        ASSERT_EQ(ix.printBTree(ixFileHandle, ageAttr, stream), success)
+            << "indexManager::printBTree() should succeed.";
+
+
+        validateTree(stream, 7, 7, 2, PAGE_SIZE / 10 / 2, true);
     }
 
     TEST_F(IX_Test, insert_one_entry_and_scan) {

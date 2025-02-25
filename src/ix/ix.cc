@@ -135,7 +135,7 @@ namespace PeterDB {
             int i = leafNode->keyCount - 1;
             while (i >= 0 && leafNode->keys[i] > *(int *)key) {
                 leafNode->keys[i + 1] = leafNode->keys[i];
-                leafNode->ridList[i + 1] = leafNode->ridList[i]; // Shift RID list
+                leafNode->ridList[i + 1] = std::move(leafNode->ridList[i]);
                 i--;
             }
 
@@ -162,13 +162,12 @@ namespace PeterDB {
         memset(newPageData, 0, PAGE_SIZE);
         BTreePage *newLeaf = (BTreePage *)newPageData;
         newLeaf->isLeaf = true;
-        newLeaf->parentPage = leafNode->parentPage;
 
         // **Insert Key First Before Splitting**
         int i = leafNode->keyCount - 1;
         while (i >= 0 && leafNode->keys[i] > *(int *)key) {
             leafNode->keys[i + 1] = leafNode->keys[i];
-            leafNode->ridList[i + 1] = leafNode->ridList[i];
+            leafNode->ridList[i + 1] = std::move(leafNode->ridList[i]);
             i--;
         }
         leafNode->keys[i + 1] = *(int *)key;
@@ -180,8 +179,9 @@ namespace PeterDB {
         int newLeafKeyCount = leafNode->keyCount - mid;
 
         for (int j = 0; j < newLeafKeyCount; j++) {
-            newLeaf->keys[j] = leafNode->keys[mid + j];
-            newLeaf->ridList[j] = leafNode->ridList[mid + j];
+            int index = mid + j;
+            newLeaf->keys[j] = leafNode->keys[index];
+            newLeaf->ridList[j] = std::move(leafNode->ridList[index]);
         }
 
         leafNode->keyCount = mid;
@@ -191,6 +191,14 @@ namespace PeterDB {
         newLeaf->nextLeaf = leafNode->nextLeaf;
         leafNode->nextLeaf = ixFileHandle.getNumberOfPages();
 
+        int originalParentPage = leafNode->parentPage;
+
+        if (originalParentPage == -1) {  // If this leaf was the root, create a new root
+            leafNode->parentPage = ixFileHandle.getNumberOfPages() + 1;
+            newLeaf->parentPage = ixFileHandle.getNumberOfPages() + 1;
+        } else {  // Otherwise, inherit the same parent
+            newLeaf->parentPage = leafNode->parentPage;
+        }
         // **Write Updated Nodes**
         if (ixFileHandle.writePage(currentPage, pageData) != 0 || ixFileHandle.appendPage(newPageData) != 0) {
             free(pageData);
@@ -201,26 +209,32 @@ namespace PeterDB {
         // **Step 5: Promote First Key of L2**
         int promoteKey = newLeaf->keys[0];
         int newLeafPageNum = ixFileHandle.getNumberOfPages() - 1;
-        int parentPage = leafNode->parentPage;
 
-        if (parentPage == -1) {  // If Leaf is Root, Create New Root
+        if (originalParentPage == -1) {  // If Leaf is Root, Create New Root
             memset(pageData, 0, PAGE_SIZE);
             BTreePage *newRoot = (BTreePage *)pageData;
             newRoot->isLeaf = false;
             newRoot->keyCount = 1;
+            newRoot->parentPage = -1;
             newRoot->keys[0] = promoteKey;
             newRoot->children[0] = currentPage;
             newRoot->children[1] = newLeafPageNum;
 
             if (ixFileHandle.appendPage(pageData) != 0) {
                 free(pageData);
+                free(pageData);
                 free(newPageData);
                 return -1;
             }
 
             ixFileHandle.rootPage = ixFileHandle.getNumberOfPages() - 1;
-            leafNode->parentPage = ixFileHandle.rootPage;
-            newLeaf->parentPage = ixFileHandle.rootPage;
+        }
+        else {
+            if (insertIntoParent(ixFileHandle, originalParentPage, promoteKey, newLeafPageNum) != 0) {
+                free(pageData);
+                free(newPageData);
+                return -1;
+            }
         }
 
         free(newPageData);
@@ -232,26 +246,28 @@ namespace PeterDB {
         void *pageData = malloc(PAGE_SIZE);
         if (!pageData) return -1;
 
-        // **Step 1: Read Parent Page**
+        // **Step 1: Read the Parent Page**
         if (ixFileHandle.readPage(parentPage, pageData) != 0) {
             free(pageData);
             return -1;
         }
         BTreePage *parentNode = (BTreePage *)pageData;
 
-        // **Step 3: Insert `promoteKey` into `P`**
+        // **Step 2: Insert `promoteKey` into Parent Node**
         int i = parentNode->keyCount - 1;
         while (i >= 0 && parentNode->keys[i] > promoteKey) {
-            parentNode->keys[i + 1] = parentNode->keys[i];
+            parentNode->keys[i + 1] = parentNode->keys[i];  // Shift keys right
             parentNode->children[i + 2] = parentNode->children[i + 1];  // Shift children right
             i--;
         }
+
+        // **Insert Key and Update Child Pointer**
         parentNode->keys[i + 1] = promoteKey;
         parentNode->children[i + 2] = newChildPage;
         parentNode->keyCount++;
 
-        // **Step 4: If `P` has space, write back and return**
-        if (parentNode->keyCount < ORDER) {
+        // **Step 3: If Parent Has Space, Write Back and Return**
+        if (parentNode->keyCount <= ORDER) {
             if (ixFileHandle.writePage(parentPage, pageData) != 0) {
                 free(pageData);
                 return -1;
@@ -260,44 +276,170 @@ namespace PeterDB {
             return 0;
         }
 
-        // **Step 5: Split the Internal Node (`P`)**
-        void *newPageData = malloc(PAGE_SIZE);
-        if (!newPageData) {
-            free(pageData);
-            return -1;
-        }
-        memset(newPageData, 0, PAGE_SIZE);
-        BTreePage *newParent = (BTreePage *)newPageData;
-        newParent->isLeaf = false;
-        newParent->parentPage = parentNode->parentPage;
+        if (parentPage == ixFileHandle.rootPage) {
+            std::cout << "Splitting the root node!" << std::endl;
 
-        // Redistribute keys
-        int mid = ORDER / 2;
-        int promoteNewKey = parentNode->keys[mid];
-        int newParentKeyCount = ORDER - mid - 1;
+            void *newPageData = malloc(PAGE_SIZE);
+            if (!newPageData) {
+                free(pageData);
+                return -1;
+            }
+            memset(newPageData, 0, PAGE_SIZE);
+            BTreePage *newRightParent  = (BTreePage *)newPageData;
+            newRightParent ->isLeaf = false;
+            newRightParent ->parentPage = -1;
 
-        for (int j = 0; j < newParentKeyCount; j++) {
-            newParent->keys[j] = parentNode->keys[mid + 1 + j];
-            newParent->children[j] = parentNode->children[mid + 1 + j];
-        }
-        newParent->children[newParentKeyCount] = parentNode->children[ORDER];
+            // **Step 5: Split the Parent Node**
+            int mid = parentNode->keyCount / 2;
+            int promoteNewKey = parentNode->keys[mid];
 
-        parentNode->keyCount = mid;
-        newParent->keyCount = newParentKeyCount;
+            // **Move the right half to new parent node**
+            int newParentKeyCount = parentNode->keyCount - mid - 1; // Right half keys
+            for (int j = 0; j < newParentKeyCount; j++) {
+                newRightParent ->keys[j] = parentNode->keys[mid + 1 + j];
+                newRightParent ->children[j] = parentNode->children[mid + 1 + j];
 
-        // Write back split nodes
-        if (ixFileHandle.writePage(parentPage, pageData) != 0 ||
-            ixFileHandle.appendPage(newPageData) != 0) {
-            free(pageData);
+                // **Update the child's parentPage to newParent**
+                void *childData = malloc(PAGE_SIZE);
+                if (childData) {
+                    if (ixFileHandle.readPage(newRightParent ->children[j], childData) == 0) {
+                        BTreePage *childNode = (BTreePage *)childData;
+                        childNode->parentPage = ixFileHandle.getNumberOfPages();  // New parent page number
+                        ixFileHandle.writePage(newRightParent ->children[j], childData);
+                    }
+                    free(childData);
+                }
+            }
+            newRightParent ->children[newParentKeyCount] = parentNode->children[parentNode->keyCount];
+
+            // **Update last child's parentPage**
+            void *childData = malloc(PAGE_SIZE);
+            if (childData) {
+                if (ixFileHandle.readPage(newRightParent->children[newParentKeyCount], childData) == 0) {
+                    BTreePage *childNode = (BTreePage *)childData;
+                    childNode->parentPage = ixFileHandle.getNumberOfPages();
+                    ixFileHandle.writePage(newRightParent->children[newParentKeyCount], childData);
+                }
+                free(childData);
+            }
+
+            parentNode->keyCount = mid;
+            newRightParent ->keyCount = newParentKeyCount;
+
+            // **Write Back Parent & New Split Node**
+            if (ixFileHandle.writePage(parentPage, pageData) != 0 || ixFileHandle.appendPage(newPageData) != 0) {
+                free(pageData);
+                free(newPageData);
+                return -1;
+            }
+
+            // **Step 6: Create a New Root**
+            void *rootPageData = malloc(PAGE_SIZE);
+            if (!rootPageData) {
+                free(pageData);
+                free(newPageData);
+                return -1;
+            }
+            memset(rootPageData, 0, PAGE_SIZE);
+            BTreePage *newRoot = (BTreePage *)rootPageData;
+            newRoot->isLeaf = false;
+            newRoot->keyCount = 1;
+            newRoot->parentPage = -1;
+            newRoot->keys[0] = promoteNewKey;
+            newRoot->children[0] = parentPage;
+            newRoot->children[1] = ixFileHandle.getNumberOfPages() - 1;
+
+            // **Set Parent Pointers for Old and New Parent**
+            parentNode->parentPage = ixFileHandle.getNumberOfPages();
+            newRightParent->parentPage = ixFileHandle.getNumberOfPages();
+
+            if (ixFileHandle.writePage(parentPage, pageData) != 0 ||
+            ixFileHandle.writePage(ixFileHandle.getNumberOfPages() - 1, newPageData) != 0) {
+                free(rootPageData);
+                free(pageData);
+                free(newPageData);
+                return -1;
+            }
+
+            // **Append the New Root to Disk**
+            if (ixFileHandle.appendPage(rootPageData) != 0) {
+                free(rootPageData);
+                free(pageData);
+                free(newPageData);
+                return -1;
+            }
+
+            ixFileHandle.rootPage = ixFileHandle.getNumberOfPages() - 1;
+
+            free(rootPageData);
             free(newPageData);
-            return -1;
-        }
+            free(pageData);
+            return 0;
+        } else {
+            std::cout << "Splitting a non-root internal node!" << std::endl;
 
-        // **Step 6: Recursively Insert into Parent of `P`**
-        int newParentPage = ixFileHandle.getNumberOfPages() - 1;
-        free(newPageData);
-        free(pageData);
-        return insertIntoParent(ixFileHandle, parentNode->parentPage, promoteNewKey, newParentPage);
+            void *newPageData = malloc(PAGE_SIZE);
+            if (!newPageData) {
+                free(pageData);
+                return -1;
+            }
+            memset(newPageData, 0, PAGE_SIZE);
+            BTreePage *newRightParent = (BTreePage *)newPageData;
+            newRightParent->isLeaf = false;
+            newRightParent->parentPage = parentNode->parentPage;
+
+            // **Step 5: Split the Parent Node**
+            int mid = parentNode->keyCount / 2;
+            int promoteNewKey = parentNode->keys[mid];
+
+            // **Move the right half to newRightParent**
+            int newParentKeyCount = parentNode->keyCount - mid - 1;
+            for (int j = 0; j < newParentKeyCount; j++) {
+                newRightParent->keys[j] = parentNode->keys[mid + 1 + j];
+                newRightParent->children[j] = parentNode->children[mid + 1 + j];
+
+                // **Update child's parentPage to newRightParent**
+                void *childData = malloc(PAGE_SIZE);
+                if (childData) {
+                    if (ixFileHandle.readPage(newRightParent->children[j], childData) == 0) {
+                        BTreePage *childNode = (BTreePage *)childData;
+                        childNode->parentPage = ixFileHandle.getNumberOfPages();  // New parent page number
+                        ixFileHandle.writePage(newRightParent->children[j], childData);
+                    }
+                    free(childData);
+                }
+            }
+            newRightParent->children[newParentKeyCount] = parentNode->children[parentNode->keyCount];
+
+            // **Update last child's parentPage**
+            void *childData = malloc(PAGE_SIZE);
+            if (childData) {
+                if (ixFileHandle.readPage(newRightParent->children[newParentKeyCount], childData) == 0) {
+                    BTreePage *childNode = (BTreePage *)childData;
+                    childNode->parentPage = ixFileHandle.getNumberOfPages();
+                    ixFileHandle.writePage(newRightParent->children[newParentKeyCount], childData);
+                }
+                free(childData);
+            }
+
+            // **Adjust Parent Node (Left Half)**
+            parentNode->keyCount = mid;
+            newRightParent->keyCount = newParentKeyCount;
+
+            // **Write Back Parent & New Split Node**
+            if (ixFileHandle.writePage(parentPage, pageData) != 0 || ixFileHandle.appendPage(newPageData) != 0) {
+                free(pageData);
+                free(newPageData);
+                return -1;
+            }
+
+            int newRightParentPage = ixFileHandle.getNumberOfPages() - 1;
+
+            // **Step 6: Recursively Insert Promoted Key into Grandparent**
+            free(newPageData);
+            free(pageData);
+            return insertIntoParent(ixFileHandle, parentNode->parentPage, promoteNewKey, newRightParentPage);
+        }
     }
 
 
