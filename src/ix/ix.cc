@@ -193,7 +193,7 @@ namespace PeterDB {
                 }
             }
 
-            // 🆕 If the key does not exist, insert it as a new key-RID pair
+            //  If the key does not exist, insert it as a new key-RID pair
             if (!keyExists) {
                 allEntries.emplace_back(newKey, std::vector<RID>{rid});
             }
@@ -203,7 +203,7 @@ namespace PeterDB {
               [](const std::pair<Key, std::vector<RID>> &a, const std::pair<Key, std::vector<RID>> &b) {
                   return a.first < b.first;});
 
-            // 🔹 **Split the Entries**
+            //  **Split the Entries**
             int mid = allEntries.size() / 2;
             Key promoteKey = allEntries[mid].first;
 
