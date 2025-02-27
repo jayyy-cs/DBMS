@@ -3,6 +3,7 @@
 #include <cstring>
 #include <fstream>
 #include <algorithm>
+#include <iostream>
 
 
 namespace PeterDB {
@@ -128,6 +129,11 @@ namespace PeterDB {
                         nextPage = node.getChildPointer(i - 1); // **Move to left child of entryKey**
                         break;
                     }
+
+                    if (newKey == entryKey) {
+                        nextPage = node.getChildPointer(i);
+                        break;
+                    }
                 }
             }
 
@@ -238,6 +244,14 @@ namespace PeterDB {
             ixFileHandle.appendPage(newRootNode.data.data());
             int newRootPageNum = ixFileHandle.getNumberOfPages() - 1;
             ixFileHandle.rootPage = newRootPageNum;
+
+            // **Write Root Page Pointer to Page 0**
+            void *rootPointerData = malloc(PAGE_SIZE);
+            if (!rootPointerData) return -1;
+            memset(rootPointerData, 0, PAGE_SIZE);
+            memcpy(rootPointerData, &newRootPageNum, sizeof(int)); // Store new root page number
+            ixFileHandle.writePage(0, rootPointerData);
+            free(rootPointerData);
 
             // **Update parent pointers of the split leaf nodes**
             leafMeta.parentPage = newRootPageNum;
@@ -381,6 +395,14 @@ namespace PeterDB {
             int newRootPageNum = ixFileHandle.getNumberOfPages() - 1;
             ixFileHandle.rootPage = newRootPageNum;
 
+            // **Write Root Page Pointer to Page 0**
+            void *rootPointerData = malloc(PAGE_SIZE);
+            if (!rootPointerData) return -1;
+            memset(rootPointerData, 0, PAGE_SIZE);
+            memcpy(rootPointerData, &newRootPageNum, sizeof(int)); // Store new root page number
+            ixFileHandle.writePage(0, rootPointerData);
+            free(rootPointerData);
+
             // **Update Parent Pointers**
             parentMeta.parentPage = newRootPageNum;
             newRightMeta.parentPage = newRootPageNum;
@@ -441,6 +463,10 @@ namespace PeterDB {
                         nextPage = node.getChildPointer(i - 1); // **Move to left child of entryKey**
                         break;
                     }
+                    if (deleteKey == entryKey) {
+                        nextPage = node.getChildPointer(i);
+                        break;
+                    }
                 }
             }
 
@@ -484,7 +510,90 @@ namespace PeterDB {
                           bool lowKeyInclusive,
                           bool highKeyInclusive,
                           IX_ScanIterator &ix_ScanIterator) {
-        return -1;
+        ix_ScanIterator.ixfileHandle = &ixFileHandle;
+        ix_ScanIterator.attribute = attribute;
+        ix_ScanIterator.lowKey = (lowKey != nullptr) ? malloc(PAGE_SIZE) : nullptr;
+        ix_ScanIterator.highKey = (highKey != nullptr) ? malloc(PAGE_SIZE) : nullptr;
+
+        if (lowKey != nullptr) {
+            memcpy(ix_ScanIterator.lowKey, lowKey, PAGE_SIZE);
+        }
+        if (highKey != nullptr) {
+            memcpy(ix_ScanIterator.highKey, highKey, PAGE_SIZE);
+        }
+        ix_ScanIterator.lowKeyInclusive = lowKeyInclusive;
+        ix_ScanIterator.highKeyInclusive = highKeyInclusive;
+        ix_ScanIterator.currentRIDIndex = 0;
+        ix_ScanIterator.currentSlot = 0;
+
+        // **Step 1: Read the Root Pointer Page (Page 0)**
+        void *rootPointerData = malloc(PAGE_SIZE);
+        if (!rootPointerData) return -1;
+
+        if (ixFileHandle.readPage(0, rootPointerData) != 0) {
+            free(rootPointerData);
+            return -1;
+        }
+
+        memcpy(&ixFileHandle.rootPage, rootPointerData, sizeof(int)); // Extract root page number
+        free(rootPointerData);
+
+        if (ixFileHandle.rootPage == -1) return IX_EOF; // Empty tree
+
+        int currentPage = ixFileHandle.rootPage;
+        BTreePage node;
+
+        while (true) {
+            if (ixFileHandle.readPage(currentPage, node.data.data()) != 0) {
+                return -1; // Failed to read page
+            }
+
+            PageMetadata meta = node.getMetadata();
+
+            if (meta.isLeaf) break; // Stop when we reach a leaf node
+
+            // **Step 2: Traverse Internal Nodes to Find the First Matching Key**
+            int nextPage = node.getLeftmostChildPointerRID().pageNum; // Default to leftmost child
+
+            if (lowKey != nullptr) {
+                Key scanLowKey = convertToKey(attribute, lowKey);
+
+                Key firstKey;
+                node.readKey(0, firstKey);
+
+                if (scanLowKey < firstKey) {
+                    nextPage = node.getLeftmostChildPointerRID().pageNum; // Go to leftmost child
+                } else {
+                    // **Step 3: Default to Rightmost Child**
+                    nextPage = node.getChildPointer(meta.slotNum - 1); // Default to rightmost child
+
+                    for (int i = 0; i < meta.slotNum; i++) {
+                        Key entryKey;
+                        node.readKey(i, entryKey);
+
+                        if (scanLowKey < entryKey) {
+                            nextPage = node.getChildPointer(i - 1); // Move to left child of entryKey
+                            break;
+                        }
+                        if (scanLowKey == entryKey) {
+                            nextPage = node.getChildPointer(i);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            currentPage = nextPage;
+        }
+
+        // **Step 4: Initialize the Scan Iterator with the Found Leaf Node**
+        ix_ScanIterator.currentPage = currentPage;
+        if (ixFileHandle.readPage(currentPage, ix_ScanIterator.currentNode.data.data()) != 0) {
+            return -1;
+        }
+
+        return 0; // Scan initialized successfully
+
     }
 
     RC IndexManager::printBTree(IXFileHandle &ixFileHandle, const Attribute &attribute, std::ostream &out) const {
@@ -589,19 +698,91 @@ namespace PeterDB {
     }
 
 
-
-    IX_ScanIterator::IX_ScanIterator() {
-    }
-
     IX_ScanIterator::~IX_ScanIterator() {
     }
 
     RC IX_ScanIterator::getNextEntry(RID &rid, void *key) {
-        return -1;
+        if (currentPage == -1) return IX_EOF; // No valid page
+
+        PageMetadata meta = currentNode.getMetadata();
+
+        // **Step 1: Scan current page**
+        while (true) {
+            // **Step 1: Scan the Current Page**
+            while (currentSlot < meta.slotNum) {
+                Key entryKey;
+                currentNode.readEntry(currentSlot, entryKey, currentRIDs);
+
+                // **Step 2: Handle Five Possible Cases**
+                bool withinRange = false;
+
+                if (lowKey == nullptr && highKey == nullptr) {
+                    // **Case 1: No Boundaries - Scan Everything**
+                    withinRange = true;
+                } else if (lowKey != nullptr && highKey == nullptr) {
+                    // **Case 2: Scan from LowKey (Inclusive or Exclusive)**
+                    Key scanLowKey = convertToKey(attribute, lowKey);
+                    withinRange = (lowKeyInclusive) ? (scanLowKey <= entryKey) : (scanLowKey < entryKey);
+                } else if (lowKey == nullptr && highKey != nullptr) {
+                    // **Case 3: Scan Up To HighKey (Inclusive or Exclusive)**
+                    Key scanHighKey = convertToKey(attribute, highKey);
+                    withinRange = (highKeyInclusive) ? (entryKey <= scanHighKey) : (entryKey < scanHighKey);
+                } else {
+                    // **Case 4 & 5: Scan Between LowKey and HighKey**
+                    Key scanLowKey = convertToKey(attribute, lowKey);
+                    Key scanHighKey = convertToKey(attribute, highKey);
+
+                    if (lowKeyInclusive && highKeyInclusive) {
+                        withinRange = (scanLowKey <= entryKey && entryKey <= scanHighKey);
+                    } else if (lowKeyInclusive && !highKeyInclusive) {
+                        withinRange = (scanLowKey <= entryKey && entryKey < scanHighKey);
+                    } else if (!lowKeyInclusive && highKeyInclusive) {
+                        withinRange = (scanLowKey < entryKey && entryKey <= scanHighKey);
+                    } else {
+                        withinRange = (scanLowKey < entryKey && entryKey < scanHighKey);
+                    }
+                }
+
+                if (withinRange) {
+                    // **Copy Key to Output Buffer**
+                    memcpy(key, entryKey.data.data(), entryKey.data.size());
+
+                    // **Return the Next Available RID**
+                    rid = currentRIDs[currentRIDIndex++];
+                    if (currentRIDIndex < currentRIDs.size()) {
+                        return 0;  // More RIDs available for this key
+                    }
+
+                    // **Move to Next Key**
+                    currentRIDIndex = 0;
+                    ++currentSlot;
+                    return 0;
+                }
+
+                // **Move to Next Key**
+                ++currentSlot;
+            }
+            // **Step 2: Move to the Next Leaf Node**
+            if (meta.nextLeaf == -1) return IX_EOF; // End of scan
+
+            if (ixfileHandle->readPage(meta.nextLeaf, currentNode.data.data()) != 0) {
+                return -1;
+            }
+
+            meta = currentNode.getMetadata();
+            currentPage = meta.nextLeaf;
+            currentSlot = 0;
+            currentRIDIndex = 0;
+        }
     }
 
     RC IX_ScanIterator::close() {
-        return -1;
+        ixfileHandle = nullptr;
+        currentPage = -1;
+        currentSlot = 0;
+        currentRIDs.clear();
+        currentRIDIndex = 0;
+        return 0;
     }
 
     IXFileHandle::IXFileHandle() {

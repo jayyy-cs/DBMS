@@ -15,9 +15,10 @@
 
 namespace PeterDB {
 
+    class IXFileHandle;
+
     class IX_ScanIterator;
 
-    class IXFileHandle;
 
     enum KeyType { TYPE_INT, TYPE_REAL, TYPE_VARCHAR };
     struct Key {
@@ -56,6 +57,10 @@ namespace PeterDB {
                 case TYPE_VARCHAR: return data == other.data;
             }
             return false;
+        }
+
+        bool operator<=(const Key& other) const {
+            return (*this < other) || (*this == other);
         }
 
         std::string toString() const {
@@ -550,17 +555,47 @@ namespace PeterDB {
     class IX_ScanIterator {
     public:
 
+        IXFileHandle *ixfileHandle;
+        Attribute attribute;
+        void *lowKey;
+        void *highKey;
+        bool lowKeyInclusive;
+        bool highKeyInclusive;
+
+        int currentPage;
+        int currentSlot;
+        BTreePage currentNode;
+        std::vector<RID> currentRIDs;
+        int currentRIDIndex;
+
         // Constructor
-        IX_ScanIterator();
+        IX_ScanIterator()
+            : ixfileHandle(nullptr), lowKey(nullptr), highKey(nullptr), currentPage(-1), currentSlot(0), currentRIDIndex(0) {}
 
         // Destructor
         ~IX_ScanIterator();
+
 
         // Get next matching entry
         RC getNextEntry(RID &rid, void *key);
 
         // Terminate index scan
         RC close();
+
+        Key convertToKey(const Attribute &attribute, const void *key) {
+            if (attribute.type == TypeInt) {
+                return Key(*(int *)key);
+            } else if (attribute.type == TypeReal) {
+                float value;
+                memcpy(&value, key, sizeof(float));
+                return Key(value);
+            } else if (attribute.type == TypeVarChar) {
+                int strLen;
+                memcpy(&strLen, key, sizeof(int));
+                return Key((char *)key + sizeof(int), strLen);
+            }
+            return Key(); // Default case
+        }
     };
 
     class IXFileHandle : public FileHandle {
@@ -575,6 +610,7 @@ namespace PeterDB {
 
         // Put the current counter values of associated PF FileHandles into variables
         RC collectCounterValues(unsigned &readPageCount, unsigned &writePageCount, unsigned &appendPageCount);
+
     };
 }// namespace PeterDB
 #endif // _ix_h_
