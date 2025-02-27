@@ -219,7 +219,6 @@ namespace PeterDB {
         int newLeafPageNum = ixFileHandle.getNumberOfPages() - 1;
 
         if (leafMeta.parentPage == -1) { // **If the leaf was the root, create a new root**
-            std::cout << "Leaf node is root, creating new root!" << std::endl;
 
             BTreePage newRootNode;
             PageMetadata rootMeta = {false, 1, -1, -1,
@@ -257,7 +256,6 @@ namespace PeterDB {
         } else {
             newLeafMeta.parentPage = leafMeta.parentPage;
             newLeafNode.setMetadata(newLeafMeta);
-            std::cout << "Leaf node is not root." << std::endl;
             return insertIntoParent(ixFileHandle, leafMeta.parentPage, promoteKey, newLeafPageNum);
 
         }
@@ -293,7 +291,6 @@ namespace PeterDB {
         }
 
         // **Step 3: Parent is FULL - split parent node**
-        std::cout << "Parent node split is required!" << std::endl;
         BTreePage newRightParent;
         PageMetadata newRightMeta = {false, 0, parentMeta.parentPage, -1, 0, PAGE_SIZE - sizeof(PageMetadata), 0};
         newRightParent.setMetadata(newRightMeta);
@@ -499,10 +496,6 @@ namespace PeterDB {
             // **Read Leftmost Child Pointer**
             int leftmostChild;
             memcpy(&leftmostChild, node.data.data(), sizeof(int));
-
-            /*std::cout << "Processing Internal Node: " << pageNum
-        << " | slotNum: " << metadata.slotNum
-        << " | Leftmost: " << leftmostChild << std::endl;*/
 
             jsonOut << "{";
             printBTreeHelper(ixFileHandle, leftmostChild, attribute, jsonOut);
