@@ -3,7 +3,7 @@
 
 #include <vector>
 #include <string>
-#include <iostream>
+#include <algorithm>
 #include <cstring>
 #include <sstream>
 
@@ -377,6 +377,127 @@ namespace PeterDB {
             setMetadata(meta);
         }
 
+        RC deleteEntry(uint16_t slotIndex) {
+            PageMetadata meta = getMetadata();
+            if (slotIndex >= meta.slotNum) return -1; // Invalid slot index
+
+            // **Step 1: Locate the entry and its offset**
+            SlotDirectoryEntry targetSlot = getSlot(slotIndex);
+            uint16_t targetOffset = targetSlot.offset;
+            uint16_t targetLength = targetSlot.length;
+
+            // **Step 2: Find the first slot after this one**
+            uint16_t shiftStartOffset = targetOffset + targetLength; // First byte after the deleted entry
+            for (uint16_t i = 0; i < meta.slotNum; i++) {
+                SlotDirectoryEntry otherSlot = getSlot(i);
+                if (otherSlot.offset > targetOffset) {
+                    shiftStartOffset = std::min(shiftStartOffset, otherSlot.offset);
+                }
+            }
+
+            uint16_t moveSize = meta.freeSpaceOffset - shiftStartOffset; // How much to shift left
+
+            // **Step 3: Shift Data Left**
+            if (moveSize > 0) {
+                memmove(&data[targetOffset], &data[shiftStartOffset], moveSize);
+            }
+
+            // **Step 4: Update slot directory**
+            for (uint16_t i = 0; i < meta.slotNum; i++) {
+                SlotDirectoryEntry otherSlot = getSlot(i);
+                if (otherSlot.offset >= shiftStartOffset) {
+                    otherSlot.offset -= targetLength;  // Shift slot offsets left
+                    setSlot(i, otherSlot);
+                }
+            }
+
+            // **Step 5: Shift slot entries right to overwrite deleted slot**
+            for (uint16_t i = slotIndex; i < meta.slotNum - 1; i++) {
+                SlotDirectoryEntry nextSlot = getSlot(i + 1);
+                setSlot(i, nextSlot); // Move slot entry forward
+            }
+
+            // **Step 6: Update Metadata**
+            meta.slotNum--;
+            meta.keyCount--;
+            meta.freeSpace += targetLength;
+            meta.freeSpaceOffset -= targetLength;
+            setMetadata(meta);
+
+            return 0;
+        }
+
+        RC removeRIDFromEntry(uint16_t slotIndex, const RID &ridToRemove) {
+            PageMetadata meta = getMetadata();
+            SlotDirectoryEntry slot = getSlot(slotIndex);
+            uint16_t offset = slot.offset;
+
+            // **Step 1: Read Key and Existing RIDs**
+            Key existingKey;
+            std::vector<RID> rids;
+            readEntry(slotIndex, existingKey, rids);
+
+            // **Step 2: Find and Remove the RID**
+            auto it = std::find_if(rids.begin(), rids.end(), [&](const RID &entry) {
+                return entry.pageNum == ridToRemove.pageNum && entry.slotNum == ridToRemove.slotNum;});
+            if (it == rids.end()) return -1; // RID not found
+
+            rids.erase(it); // Remove the specific RID
+
+            // **Step 3: If No RIDs Left, Delete Entire Key**
+            if (rids.empty()) {
+                return deleteEntry(slotIndex); // Call `deleteEntry` to remove the key
+            }
+
+            // **Step 4: Calculate New Space Required**
+            uint16_t newSize = sizeof(KeyType) + sizeof(int) + existingKey.data.size() + rids.size() * sizeof(RID);
+            int diff = slot.length - newSize;
+
+            // **Step 5: Shift Data Left (If Necessary)**
+            uint16_t shiftStartOffset = offset + slot.length;  // First byte after entry
+            for (uint16_t i = 0; i < meta.slotNum; i++) {
+                SlotDirectoryEntry otherSlot = getSlot(i);
+                if (otherSlot.offset > offset) {
+                    shiftStartOffset = std::min(shiftStartOffset, otherSlot.offset);
+                }
+            }
+
+            uint16_t moveSize = meta.freeSpaceOffset - shiftStartOffset;
+            if (moveSize > 0) {
+                memmove(&data[offset + diff], &data[offset + slot.length], moveSize);
+            }
+
+            // **Step 6: Update Slot Directory Entries**
+            for (uint16_t i = 0; i < meta.slotNum; i++) {
+                SlotDirectoryEntry otherSlot = getSlot(i);
+                if (otherSlot.offset > offset) {
+                    otherSlot.offset -= diff;
+                    setSlot(i, otherSlot);
+                }
+            }
+
+            // **Step 7: Update Entry in Place**
+            offset = slot.offset;
+            memcpy(&data[offset], &existingKey.type, sizeof(KeyType));
+            offset += sizeof(KeyType);
+
+            int keyLen = existingKey.data.size();
+            memcpy(&data[offset], &keyLen, sizeof(int));
+            offset += sizeof(int);
+            memcpy(&data[offset], existingKey.data.data(), keyLen);
+            offset += keyLen;
+
+            memcpy(&data[offset], rids.data(), rids.size() * sizeof(RID));
+
+            // **Step 8: Update Slot Directory and Metadata**
+            slot.length = newSize;
+            setSlot(slotIndex, slot);
+            meta.freeSpace += diff;
+            meta.freeSpaceOffset -= diff;
+            setMetadata(meta);
+
+            return 0;
+        }
     };
 
     class IndexManager {

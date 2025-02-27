@@ -4,7 +4,7 @@
 #include <fstream>
 #include <algorithm>
 
-# define ORDER 4
+
 namespace PeterDB {
     IndexManager &IndexManager::instance() {
         static IndexManager _index_manager;
@@ -189,7 +189,6 @@ namespace PeterDB {
         leafNode.clearEntries();
         for (int i = 0; i < mid; i++) {
             if (leafNode.insertEntry(allEntries[i].first, allEntries[i].second) != 0) {
-                std::cerr << "Error: Failed to insert into old leaf!" << std::endl;
                 return -1;
             }
         }
@@ -197,7 +196,6 @@ namespace PeterDB {
         // **Move Second Half (After Promoted Key) to New Leaf**
         for (int i = mid; i < allEntries.size(); i++) {
             if (newLeafNode.insertEntry(allEntries[i].first, allEntries[i].second) != 0) {
-                std::cerr << "Error: Failed to insert into new leaf!" << std::endl;
                 return -1;
             }
         }
@@ -404,7 +402,79 @@ namespace PeterDB {
     }
 
     RC IndexManager::deleteEntry(IXFileHandle &ixFileHandle, const Attribute &attribute, const void *key, const RID &rid) {
-        return -1;
+        Key deleteKey = convertToKey(attribute, key);
+        //  **Step 1: Traverse Down to the Correct Leaf Node**
+
+        void *rootPointerData = malloc(PAGE_SIZE);
+        if (!rootPointerData) return -1;
+        if (ixFileHandle.readPage(0, rootPointerData) != 0) {
+            free(rootPointerData);
+            return -1;
+        }
+        memcpy(&ixFileHandle.rootPage, rootPointerData, sizeof(int));
+        free(rootPointerData);
+        int currentPage = ixFileHandle.rootPage;
+
+        BTreePage node;
+        while (true) {
+            if (ixFileHandle.readPage(currentPage, node.data.data()) != 0) return -1;
+
+            PageMetadata meta = node.getMetadata();
+            if (meta.isLeaf) break;
+
+            // **Step 1: Check If It Should Go to the Leftmost Child**
+            int nextPage;
+            Key firstKey;
+            node.readKey(0, firstKey);
+
+            if (deleteKey < firstKey) {
+                nextPage = node.getLeftmostChildPointerRID().pageNum;  // Go to leftmost child
+            } else {
+                // **Step 2: Default to Rightmost Child**
+                nextPage = node.getChildPointer(meta.slotNum - 1); // Default to rightmost child
+
+                for (int i = 0; i < meta.slotNum; i++) {
+                    Key entryKey;
+                    node.readKey(i, entryKey);
+
+                    if (deleteKey < entryKey) {
+                        nextPage = node.getChildPointer(i - 1); // **Move to left child of entryKey**
+                        break;
+                    }
+                }
+            }
+
+            currentPage = nextPage;  // Move to next node
+        }
+
+        // Step 2: Delete the Key (Lazy Deletion)
+        PageMetadata leafMeta = node.getMetadata();
+        bool keyFound = false;
+
+        for (int i = 0; i < leafMeta.slotNum; i++) {
+            Key existingKey;
+            std::vector<RID> rids;
+            node.readEntry(i, existingKey, rids);
+
+            if (existingKey == deleteKey) {
+                keyFound = true;
+
+                // **Step 4: Remove the Matching RID**
+                auto it = std::find_if(rids.begin(), rids.end(), [&](const RID &entry) {
+                    return entry.pageNum == rid.pageNum && entry.slotNum == rid.slotNum;
+                });
+
+                if (it != rids.end()) {
+                    node.removeRIDFromEntry(i, rid);
+
+                    // **Step 6: Write the updated page back**
+                    ixFileHandle.writePage(currentPage, node.data.data());
+                    return 0;  // Success
+                }
+            }
+        }
+
+        return keyFound ? -1 : -1; // If key was found but RID not matched, return failure
     }
 
     RC IndexManager::scan(IXFileHandle &ixFileHandle,
