@@ -129,7 +129,6 @@ namespace PeterDB {
                         nextPage = node.getChildPointer(i - 1); // **Move to left child of entryKey**
                         break;
                     }
-
                     if (newKey == entryKey) {
                         nextPage = node.getChildPointer(i);
                         break;
@@ -668,6 +667,13 @@ namespace PeterDB {
 
         jsonOut << "]";
 
+        // **Log `nextLeaf` in `std::cout` (but NOT in JSON)**
+        if (metadata.isLeaf) {
+            std::cout << "[DEBUG] Leaf Page: " << pageNum
+                      << " | nextLeaf: " << metadata.nextLeaf
+                      << " | Key Count: " << metadata.keyCount << std::endl;
+        }
+
         // **Handle Internal Node Child Pointers**
         if (!metadata.isLeaf) {
             jsonOut << ",\"children\":[";
@@ -708,10 +714,18 @@ namespace PeterDB {
 
         // **Step 1: Scan current page**
         while (true) {
+            std::cout << "[DEBUG] Scanning Page: " << currentPage
+                  << " | Slot: " << currentSlot
+                  << " | Total Slots: " << meta.slotNum << std::endl;
+
             // **Step 1: Scan the Current Page**
             while (currentSlot < meta.slotNum) {
                 Key entryKey;
                 currentNode.readEntry(currentSlot, entryKey, currentRIDs);
+
+                // Debug: Print the current key being checked
+                std::cout << "[DEBUG] Checking Key: " << entryKey.toString()
+                          << " | Current RIDs: " << currentRIDs.size() << std::endl;
 
                 // **Step 2: Handle Five Possible Cases**
                 bool withinRange = false;
@@ -744,6 +758,11 @@ namespace PeterDB {
                 }
 
                 if (withinRange) {
+                    // Debugging
+                    std::cout << "[DEBUG] Key Matched: " << entryKey.toString()
+                              << " | RID Returned: " << currentRIDs[currentRIDIndex].pageNum
+                              << "," << currentRIDs[currentRIDIndex].slotNum << std::endl;
+
                     // **Copy Key to Output Buffer**
                     memcpy(key, entryKey.data.data(), entryKey.data.size());
 
@@ -763,8 +782,12 @@ namespace PeterDB {
                 ++currentSlot;
             }
             // **Step 2: Move to the Next Leaf Node**
-            if (meta.nextLeaf == -1) return IX_EOF; // End of scan
+            if (meta.nextLeaf == -1) {
+                std::cout << "[DEBUG] End of Scan. No more leaves to scan.\n";
+                return IX_EOF; // End of scan
+            }
 
+            std::cout << "[DEBUG] Moving to Next Leaf: " << meta.nextLeaf << std::endl;
             if (ixfileHandle->readPage(meta.nextLeaf, currentNode.data.data()) != 0) {
                 return -1;
             }

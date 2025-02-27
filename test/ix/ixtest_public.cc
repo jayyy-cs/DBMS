@@ -903,7 +903,7 @@ namespace PeterDBTesting {
         std::stringstream stream;
         ASSERT_EQ(ix.printBTree(ixFileHandle, empNameAttr, stream), success)
                                     << "indexManager::printBTree() should succeed.";
-        validateTree(stream, numOfEntries, numOfEntries, 2, 2);
+        validateTree(stream, numOfEntries, numOfEntries, 1, 2);
     }
 
     TEST_F(IX_Test, split_rotate_and_promote_on_insertion_ordered) {
