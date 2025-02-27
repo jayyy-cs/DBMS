@@ -707,18 +707,11 @@ namespace PeterDB {
 
         // **Step 1: Scan current page**
         while (true) {
-            /*std::cout << "[DEBUG] Scanning Page: " << currentPage
-                  << " | Slot: " << currentSlot
-                  << " | Total Slots: " << meta.slotNum << std::endl;*/
 
             // **Step 1: Scan the Current Page**
             while (currentSlot < meta.slotNum) {
                 Key entryKey;
                 currentNode.readEntry(currentSlot, entryKey, currentRIDs);
-
-                /*// Debug: Print the current key being checked
-                std::cout << "[DEBUG] Checking Key: " << entryKey.toString()
-                          << " | Current RIDs: " << currentRIDs.size() << std::endl;*/
 
                 // **Step 2: Handle Five Possible Cases**
                 bool withinRange = false;
@@ -735,26 +728,29 @@ namespace PeterDB {
                     Key scanHighKey = convertToKey(attribute, highKey);
                     withinRange = (highKeyInclusive) ? (entryKey <= scanHighKey) : (entryKey < scanHighKey);
                 } else {
-                    // **Case 4 & 5: Scan Between LowKey and HighKey**
+                    // **Case 4: Scan Between LowKey and HighKey**
                     Key scanLowKey = convertToKey(attribute, lowKey);
                     Key scanHighKey = convertToKey(attribute, highKey);
 
-                    if (lowKeyInclusive && highKeyInclusive) {
-                        withinRange = (scanLowKey <= entryKey && entryKey <= scanHighKey);
-                    } else if (lowKeyInclusive && !highKeyInclusive) {
-                        withinRange = (scanLowKey <= entryKey && entryKey < scanHighKey);
-                    } else if (!lowKeyInclusive && highKeyInclusive) {
-                        withinRange = (scanLowKey < entryKey && entryKey <= scanHighKey);
+                    if (scanLowKey == scanHighKey) {
+                        withinRange = (lowKeyInclusive && highKeyInclusive) ? (entryKey == scanLowKey) : false;
                     } else {
-                        withinRange = (scanLowKey < entryKey && entryKey < scanHighKey);
+                        // case 5: Normal Range Case
+                        if (lowKeyInclusive && highKeyInclusive) {
+                            withinRange = (scanLowKey <= entryKey && entryKey <= scanHighKey);
+                        } else if (lowKeyInclusive && !highKeyInclusive) {
+                            withinRange = (scanLowKey <= entryKey && entryKey < scanHighKey);
+                        } else if (!lowKeyInclusive && highKeyInclusive) {
+                            withinRange = (scanLowKey < entryKey && entryKey <= scanHighKey);
+                        } else {
+                            withinRange = (scanLowKey < entryKey && entryKey < scanHighKey);
+                        }
                     }
+
+
                 }
 
                 if (withinRange) {
-                    /*// Debugging
-                    std::cout << "[DEBUG] Key Matched: " << entryKey.toString()
-                              << " | RID Returned: " << currentRIDs[currentRIDIndex].pageNum
-                              << "," << currentRIDs[currentRIDIndex].slotNum << std::endl;*/
 
                     // **Copy Key to Output Buffer**
                     memcpy(key, entryKey.data.data(), entryKey.data.size());
@@ -776,11 +772,9 @@ namespace PeterDB {
             }
             // **Step 2: Move to the Next Leaf Node**
             if (meta.nextLeaf == -1) {
-                //std::cout << "[DEBUG] End of Scan. No more leaves to scan.\n";
                 return IX_EOF; // End of scan
             }
 
-            //std::cout << "[DEBUG] Moving to Next Leaf: " << meta.nextLeaf << std::endl;
             if (ixfileHandle->readPage(meta.nextLeaf, currentNode.data.data()) != 0) {
                 return -1;
             }
