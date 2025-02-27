@@ -747,10 +747,10 @@ namespace PeterDB {
 
                     // **Copy Key to Output Buffer**
                     memcpy(key, entryKey.data.data(), entryKey.data.size());
+                    // **Return the Next Available RID**
+                    rid = currentRIDs[currentRIDIndex++];
 
                     if (currentRIDIndex < currentRIDs.size()) {
-                        // **Return the Next Available RID**
-                        rid = currentRIDs[currentRIDIndex++];
                         return 0;  // More RIDs available for this key
                     }
 
