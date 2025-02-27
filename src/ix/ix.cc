@@ -151,126 +151,142 @@ namespace PeterDB {
 
             if (existingKey == newKey) {
                 rids.push_back(rid);
-                leafNode.updateEntry(i, existingKey, rids);
+
+                if ( leafNode.updateEntry(i, existingKey, rids) == -1) {
+                    goto SPLIT_LEAF;
+                }
+
                 ixFileHandle.writePage(currentPage, leafNode.data.data());
                 return 0;
             }
         }
 
-        // Step 4 Try Inserting Normally
+        // Step 4: Normal Try Inserting Normally
         if (leafNode.insertEntry(newKey, {rid}) == 0) {
             ixFileHandle.writePage(currentPage, leafNode.data.data());
             return 0;
         }
-
-        //  **Step 5: Leaf is Full – Split it**
-        BTreePage newLeafNode;
-        PageMetadata newLeafMeta = {true, 0, leafMeta.parentPage, leafMeta.nextLeaf,
-            0, PAGE_SIZE - sizeof(PageMetadata), 0};
-        newLeafNode.setMetadata(newLeafMeta);
-
-
-        //  **Redistribute Keys Between Old and New Leaf**
-        std::vector<std::pair<Key, std::vector<RID>>> allEntries;
-        for (int i = 0; i < leafMeta.slotNum; i++) {
-            Key existingKey;
-            std::vector<RID> rids;
-            leafNode.readEntry(i, existingKey, rids);
-            allEntries.emplace_back(existingKey, rids);
-        }
-        allEntries.emplace_back(newKey, std::vector<RID>{rid});
-
-        //  **Sort Entries**
-        std::sort(allEntries.begin(), allEntries.end(),
-          [](const std::pair<Key, std::vector<RID>> &a, const std::pair<Key, std::vector<RID>> &b) {
-              return a.first < b.first;});
-
-        // 🔹 **Split the Entries**
-        int mid = allEntries.size() / 2;
-        Key promoteKey = allEntries[mid].first;
-
-        // **Move First Half to the Original Leaf**
-        memset(leafNode.data.data(), 0, PAGE_SIZE - sizeof(PageMetadata)); // Wipe old data
-        leafNode.clearEntries();
-        for (int i = 0; i < mid; i++) {
-            if (leafNode.insertEntry(allEntries[i].first, allEntries[i].second) != 0) {
-                return -1;
-            }
-        }
-
-        // **Move Second Half (After Promoted Key) to New Leaf**
-        for (int i = mid; i < allEntries.size(); i++) {
-            if (newLeafNode.insertEntry(allEntries[i].first, allEntries[i].second) != 0) {
-                return -1;
-            }
-        }
-
-        // **Adjust Next Leaf Pointers**
-        newLeafMeta = newLeafNode.getMetadata();
-        leafMeta = leafNode.getMetadata();
-        newLeafMeta.nextLeaf = leafMeta.nextLeaf;
-        leafMeta.nextLeaf = ixFileHandle.getNumberOfPages();
-        newLeafNode.setMetadata(newLeafMeta);
-        leafNode.setMetadata(leafMeta);
-
-        //  Write Updated Leafs
-        if (ixFileHandle.writePage(currentPage, leafNode.data.data()) != 0 ||
-        ixFileHandle.appendPage(newLeafNode.data.data()) != 0) {
-            return -1;
-        }
-        // **Step 6: Promote First Key of New Leaf to Parent**
-        int newLeafPageNum = ixFileHandle.getNumberOfPages() - 1;
-
-        if (leafMeta.parentPage == -1) { // **If the leaf was the root, create a new root**
-
-            BTreePage newRootNode;
-            PageMetadata rootMeta = {false, 1, -1, -1,
-                                     static_cast<uint16_t>(sizeof(RID)),
-                static_cast<uint16_t>(PAGE_SIZE - sizeof(PageMetadata) - sizeof(RID))
-                ,0};
-            newRootNode.setMetadata(rootMeta);
-
-            // **Manually insert leftmost child pointer as an RID**
-            RID leftChildRID = {static_cast<unsigned>(currentPage), 0};
-            memcpy(newRootNode.data.data(), &leftChildRID, sizeof(RID));
-
-            // **Insert first key with right child pointer as RID**
-            RID rightChildRID = {static_cast<unsigned>(newLeafPageNum), 0};
-            newRootNode.insertInternalEntry(promoteKey, rightChildRID);
-
-
-            // **Append new root and update parent pointers**
-            ixFileHandle.appendPage(newRootNode.data.data());
-            int newRootPageNum = ixFileHandle.getNumberOfPages() - 1;
-            ixFileHandle.rootPage = newRootPageNum;
-
-            // **Write Root Page Pointer to Page 0**
-            void *rootPointerData = malloc(PAGE_SIZE);
-            if (!rootPointerData) return -1;
-            memset(rootPointerData, 0, PAGE_SIZE);
-            memcpy(rootPointerData, &newRootPageNum, sizeof(int)); // Store new root page number
-            ixFileHandle.writePage(0, rootPointerData);
-            free(rootPointerData);
-
-            // **Update parent pointers of the split leaf nodes**
-            leafMeta.parentPage = newRootPageNum;
-            newLeafMeta.parentPage = newRootPageNum;
-            leafNode.setMetadata(leafMeta);
+        SPLIT_LEAF:
+        {
+            //  **Step 5: Leaf is Full – Split it**
+            BTreePage newLeafNode;
+            PageMetadata newLeafMeta = {true, 0, leafMeta.parentPage, leafMeta.nextLeaf,
+                0, PAGE_SIZE - sizeof(PageMetadata), 0};
             newLeafNode.setMetadata(newLeafMeta);
 
-            // **Write back updates**
-            ixFileHandle.writePage(currentPage, leafNode.data.data());
-            ixFileHandle.writePage(newLeafPageNum, newLeafNode.data.data());
 
-            return 0;
+            //  **Redistribute Keys Between Old and New Leaf**
+            std::vector<std::pair<Key, std::vector<RID>>> allEntries;
+            for (int i = 0; i < leafMeta.slotNum; i++) {
+                Key existingKey;
+                std::vector<RID> rids;
+                leafNode.readEntry(i, existingKey, rids);
+                allEntries.emplace_back(existingKey, rids);
+            }
 
-        } else {
+            bool keyExists = false;
+            for (auto &entry : allEntries) {
+                if (entry.first == newKey) {
+                    entry.second.push_back(rid);
+                    keyExists = true;
+                    break;
+                }
+            }
+
+            // 🆕 If the key does not exist, insert it as a new key-RID pair
+            if (!keyExists) {
+                allEntries.emplace_back(newKey, std::vector<RID>{rid});
+            }
+
+            //  **Sort Entries**
+            std::sort(allEntries.begin(), allEntries.end(),
+              [](const std::pair<Key, std::vector<RID>> &a, const std::pair<Key, std::vector<RID>> &b) {
+                  return a.first < b.first;});
+
+            // 🔹 **Split the Entries**
+            int mid = allEntries.size() / 2;
+            Key promoteKey = allEntries[mid].first;
+
+            // **Move First Half to the Original Leaf**
+            memset(leafNode.data.data(), 0, PAGE_SIZE - sizeof(PageMetadata)); // Wipe old data
+            leafNode.clearEntries();
+            for (int i = 0; i < mid; i++) {
+                if (leafNode.insertEntry(allEntries[i].first, allEntries[i].second) != 0) {
+                    return -1;
+                }
+            }
+
+            // **Move Second Half (After Promoted Key) to New Leaf**
+            for (int i = mid; i < allEntries.size(); i++) {
+                if (newLeafNode.insertEntry(allEntries[i].first, allEntries[i].second) != 0) {
+                    return -1;
+                }
+            }
+
+            // **Adjust Next Leaf Pointers**
+            newLeafMeta = newLeafNode.getMetadata();
+            leafMeta = leafNode.getMetadata();
+            newLeafMeta.nextLeaf = leafMeta.nextLeaf;
+            leafMeta.nextLeaf = ixFileHandle.getNumberOfPages();
+            newLeafNode.setMetadata(newLeafMeta);
+            leafNode.setMetadata(leafMeta);
+
+            //  Write Updated Leafs
+            if (ixFileHandle.writePage(currentPage, leafNode.data.data()) != 0 ||
+            ixFileHandle.appendPage(newLeafNode.data.data()) != 0) {
+                return -1;
+            }
+            // **Step 6: Promote First Key of New Leaf to Parent**
+            int newLeafPageNum = ixFileHandle.getNumberOfPages() - 1;
+
+            if (leafMeta.parentPage == -1) { // **If the leaf was the root, create a new root**
+
+                BTreePage newRootNode;
+                PageMetadata rootMeta = {false, 1, -1, -1,
+                                         static_cast<uint16_t>(sizeof(RID)),
+                    static_cast<uint16_t>(PAGE_SIZE - sizeof(PageMetadata) - sizeof(RID))
+                    ,0};
+                newRootNode.setMetadata(rootMeta);
+
+                // **Manually insert leftmost child pointer as an RID**
+                RID leftChildRID = {static_cast<unsigned>(currentPage), 0};
+                memcpy(newRootNode.data.data(), &leftChildRID, sizeof(RID));
+
+                // **Insert first key with right child pointer as RID**
+                RID rightChildRID = {static_cast<unsigned>(newLeafPageNum), 0};
+                newRootNode.insertInternalEntry(promoteKey, rightChildRID);
+
+
+                // **Append new root and update parent pointers**
+                ixFileHandle.appendPage(newRootNode.data.data());
+                int newRootPageNum = ixFileHandle.getNumberOfPages() - 1;
+                ixFileHandle.rootPage = newRootPageNum;
+
+                // **Write Root Page Pointer to Page 0**
+                void *rootPointerData = malloc(PAGE_SIZE);
+                if (!rootPointerData) return -1;
+                memset(rootPointerData, 0, PAGE_SIZE);
+                memcpy(rootPointerData, &newRootPageNum, sizeof(int)); // Store new root page number
+                ixFileHandle.writePage(0, rootPointerData);
+                free(rootPointerData);
+
+                // **Update parent pointers of the split leaf nodes**
+                leafMeta.parentPage = newRootPageNum;
+                newLeafMeta.parentPage = newRootPageNum;
+                leafNode.setMetadata(leafMeta);
+                newLeafNode.setMetadata(newLeafMeta);
+
+                // **Write back updates**
+                ixFileHandle.writePage(currentPage, leafNode.data.data());
+                ixFileHandle.writePage(newLeafPageNum, newLeafNode.data.data());
+
+                return 0;
+
+            }
             newLeafMeta.parentPage = leafMeta.parentPage;
             newLeafNode.setMetadata(newLeafMeta);
             return insertIntoParent(ixFileHandle, leafMeta.parentPage, promoteKey, newLeafPageNum);
-
         }
-
     }
     RC IndexManager::insertIntoParent(IXFileHandle &ixFileHandle, int16_t parentPage, Key promoteKey, int newChildPage) {
         void *pageData = malloc(PAGE_SIZE);
@@ -706,6 +722,7 @@ namespace PeterDB {
         PageMetadata meta = currentNode.getMetadata();
 
         while (true) {
+
             while (currentSlot < meta.slotNum) {
                 Key entryKey;
                 currentNode.readEntry(currentSlot, entryKey, currentRIDs);
@@ -765,6 +782,7 @@ namespace PeterDB {
             }
             // **Step 2: Move to the Next Leaf Node**
             if (meta.nextLeaf == -1) return IX_EOF; // End of scan
+
 
             if (ixfileHandle->readPage(meta.nextLeaf, currentNode.data.data()) != 0) {
                 return -1;
