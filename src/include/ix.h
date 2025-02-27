@@ -44,7 +44,8 @@ namespace PeterDB {
             switch (type) {
                 case TYPE_INT: return *(int*)data.data() < *(int*)other.data.data();
                 case TYPE_REAL: return *(float*)data.data() < *(float*)other.data.data();
-                case TYPE_VARCHAR: return data < other.data;
+                case TYPE_VARCHAR:
+                    return std::string(data.begin(), data.end()) < std::string(other.data.begin(), other.data.end());
             }
             return false;
         }
@@ -54,7 +55,8 @@ namespace PeterDB {
             switch (type) {
                 case TYPE_INT: return *(int*)data.data() == *(int*)other.data.data();
                 case TYPE_REAL: return *(float*)data.data() == *(float*)other.data.data();
-                case TYPE_VARCHAR: return data == other.data;
+                case TYPE_VARCHAR: 
+                    return std::string(data.begin(), data.end()) == std::string(other.data.begin(), other.data.end());
             }
             return false;
         }
