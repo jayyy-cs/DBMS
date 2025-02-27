@@ -128,33 +128,6 @@ namespace PeterDBTesting {
         validateTree(stream, 2, 2, 0, PAGE_SIZE / 10 / 2, true);
     }
 
-    TEST_F(IX_Test, insert_three_entries_leaf_split) {
-        // Step 1: Define attributes and keys
-        int key1 = 300, key2 = 200, key3 = 400;
-        rid.pageNum = 500;
-        rid.slotNum = 20;
-        PeterDB::RID rid2 = {600, 30};
-        PeterDB::RID rid3 = {700, 40}; // Third entry RID
-
-
-        // Step 2: Insert first two entries (no split)
-        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key1, rid), success)
-            << "First insert should succeed.";
-        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key2, rid2), success)
-            << "Second insert should succeed.";
-
-        // Step 4: Insert third entry (causes leaf split)
-        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key3, rid3), success)
-            << "Third insert should cause a leaf split.";
-
-        // Step 6: Validate tree structure
-        std::stringstream stream;
-        ASSERT_EQ(ix.printBTree(ixFileHandle, ageAttr, stream), success)
-            << "indexManager::printBTree() should succeed.";
-
-        validateTree(stream, 3, 3, 1, PAGE_SIZE / 10 / 2, true);
-    }
-
     TEST_F(IX_Test, add_rid_to_key) {
         // Step 1: Define attributes and keys
         int key1 = 100, key2 = 200, key3 = 300;
@@ -173,22 +146,19 @@ namespace PeterDBTesting {
         ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key2, rid2), success)
             << "Second insert should succeed.";
 
-        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key3, rid3), success)
-            << "Third insert should cause a leaf split.";
-
+        ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key3, rid3), success);
         ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key3, rid4), success);
         ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key3, rid5), success);
         ASSERT_EQ(ix.insertEntry(ixFileHandle, ageAttr, &key1, rid6), success);
         // Step 6: Validate tree structure
         std::stringstream stream;
-
         ASSERT_EQ(ix.printBTree(ixFileHandle, ageAttr, stream), success)
             << "indexManager::printBTree() should succeed.";
 
-        validateTree(stream, 3, 6, 1, PAGE_SIZE / 10 / 2, true);
+        validateTree(stream, 3, 6, 0, PAGE_SIZE / 10 / 2, true);
     }
 
-    TEST_F(IX_Test, four_entries_leaf_split_same_height) {
+    TEST_F(IX_Test, four_entries_same_height) {
         // Step 1: Define attributes and keys
         float key1 = 401.5, key2 = 299.87, key3 = 280.33, key4 = 411.66;
         rid.pageNum = 500;
@@ -215,37 +185,10 @@ namespace PeterDBTesting {
         ASSERT_EQ(ix.printBTree(ixFileHandle, heightAttr, stream), success)
             << "indexManager::printBTree() should succeed.";
 
-        validateTree(stream, 4, 4, 1, PAGE_SIZE / 10 / 2, true);
+        validateTree(stream, 4, 4, 0, PAGE_SIZE / 10 / 2, true);
     }
 
-    TEST_F(IX_Test, five_entry_split_internal_node) {
-        // Step 1: Define attributes and keys
-        std::vector<std::string> keys = {"A", "B", "C", "D", "E"};
-        std::vector<PeterDB::RID> rids = {
-            {500, 20}, {600, 30}, {700, 40}, {800, 10}, {1, 11}
-        };
-
-        // Step 2: Insert entries correctly
-        for (size_t i = 0; i < keys.size(); i++) {
-            // Construct VARCHAR key with length prefix
-            int varcharLength = keys[i].size();
-            char varcharKey[varcharLength + sizeof(int)];  // Buffer for key
-            memcpy(varcharKey, &varcharLength, sizeof(int));  // Store length first
-            memcpy(varcharKey + sizeof(int), keys[i].c_str(), varcharLength);  // Store string data
-
-            ASSERT_EQ(ix.insertEntry(ixFileHandle, empNameAttr, varcharKey, rids[i]), success)
-                << "Insert of key '" << keys[i] << "' should succeed.";
-        }
-
-        // Step 6: Validate tree structure
-        std::stringstream stream;
-        ASSERT_EQ(ix.printBTree(ixFileHandle, empNameAttr, stream), success)
-            << "indexManager::printBTree() should succeed.";
-
-        validateTree(stream, 5, 5, 2, PAGE_SIZE / 10 / 2, true);
-    }
-
-    TEST_F(IX_Test, seven_insertions_general_parent_overflow) {
+    TEST_F(IX_Test, seven_insertions) {
         // Step 1: Define attributes and keys
         int key1 = 700, key2 = 600, key3 = 500, key4 = 400, key5 = 300, key6 = 200, key7 = 100;
         rid.pageNum = 500;
@@ -279,7 +222,7 @@ namespace PeterDBTesting {
             << "indexManager::printBTree() should succeed.";
 
 
-        validateTree(stream, 7, 7, 2, PAGE_SIZE / 10 / 2, true);
+        validateTree(stream, 7, 7, 0, PAGE_SIZE / 10 / 2, true);
     }
 
     TEST_F(IX_Test, insert_one_entry_and_scan) {
@@ -896,18 +839,19 @@ namespace PeterDBTesting {
         // insert entry
         unsigned i = 0;
         for (unsigned &k:keys) {
+            std::cout << "key: " << static_cast<int>(k) << std::endl;
             i++;
             // Prepare a key
             prepareKeyAndRid(k, key, rid, empNameAttr.length);
             ASSERT_EQ(ix.insertEntry(ixFileHandle, empNameAttr, &key, rid), success)
                                         << "indexManager::insertEntry() should succeed.";
+
             if (i == 5) {
                 // print BTree, by this time the BTree should have height of 1 - one root (c*) with two leaf nodes
                 // (2 + 3) or (3 + 2)
                 std::stringstream stream;
                 ASSERT_EQ(ix.printBTree(ixFileHandle, empNameAttr, stream), success)
                                             << "indexManager::printBTree() should succeed";
-
                 validateTree(stream, 5, 5, 1, 2);
             }
 
@@ -920,6 +864,106 @@ namespace PeterDBTesting {
         validateTree(stream, numOfEntries, numOfEntries, 2, 2);
 
     }
+
+    TEST_F(IX_Test, custom_order_split_rotate_and_promote_on_insertion) {
+        // Checks whether the insertion is implemented correctly (split should happen)
+        // Functions tested:
+        // 1. Insert entries in a predefined order to make root full
+        // 2. Print BTree at different stages
+        // 3. Insert one more entry to watch the shape of the BTree
+
+        unsigned numOfEntries = 15;
+        char key[PAGE_SIZE];
+        empNameAttr.length = PAGE_SIZE / 5; // each node can only occupy 4 keys
+
+        // Define custom order keys
+        std::vector<unsigned> keys = {7,6,13,15,5,11,12,10,4,1,8,9,3,2,14};
+
+        // Insert entries
+        unsigned i = 0;
+        for (unsigned &k : keys) {
+            std::cout << "Inserting key: " << k << std::endl;
+            i++;
+
+            // Prepare a key
+            prepareKeyAndRid(k, key, rid, empNameAttr.length);
+            ASSERT_EQ(ix.insertEntry(ixFileHandle, empNameAttr, &key, rid), success)
+                                        << "indexManager::insertEntry() should succeed.";
+
+            if (i == 5 || i == 10) {
+                // Print BTree at key count 5 and 10
+                std::stringstream stream;
+                ASSERT_EQ(ix.printBTree(ixFileHandle, empNameAttr, stream), success)
+                                            << "indexManager::printBTree() should succeed.";
+                validateTree(stream, i, i, 1, 2);
+            }
+        }
+
+        // Final BTree print, by this time the BTree should have height of 2
+        std::stringstream stream;
+        ASSERT_EQ(ix.printBTree(ixFileHandle, empNameAttr, stream), success)
+                                    << "indexManager::printBTree() should succeed.";
+        validateTree(stream, numOfEntries, numOfEntries, 2, 2);
+    }
+
+    TEST_F(IX_Test, split_rotate_and_promote_on_insertion_ordered) {
+        // Checks whether the insertion is implemented correctly (split should happen)
+        // Functions tested
+        // 1. Insert ordered entries ('a' to ?) to make root full
+        // 2. Print BTree
+        // 3. Insert one more entry to watch the shape of the BTree
+
+        unsigned numOfEntries = 21;
+        char key[PAGE_SIZE];
+        empNameAttr.length = PAGE_SIZE / 5; // each node can only occupy 4 keys
+
+        std::vector<char> keys(numOfEntries);
+        for (unsigned i = 0; i < numOfEntries; i++) {
+            keys[i] =  i;
+        }
+
+        // Insert entry
+        unsigned i = 0;
+        for (char &k : keys) {
+            i++;
+            prepareKeyAndRid(k, key, rid, empNameAttr.length);
+            ASSERT_EQ(ix.insertEntry(ixFileHandle, empNameAttr, &key, rid), success)
+                                    << "indexManager::insertEntry() should succeed.";
+
+        }
+        // print BTree, by this time the BTree should have height of 2
+        std::stringstream stream;
+        ASSERT_EQ(ix.printBTree(ixFileHandle, empNameAttr, stream), success)
+                                    << "indexManager::printBTree() should succeed.";
+        validateTree(stream, numOfEntries, numOfEntries, 2, 2);
+    }
+
+    TEST_F(IX_Test, des_order_split_rotate_and_promote_on_insertion) {
+
+        unsigned numOfEntries = 17;
+        char key[PAGE_SIZE];
+        empNameAttr.length = PAGE_SIZE / 5; // each node can only occupy 4 keys
+
+        // Define ordered keys from 'a' to 'g'
+        std::vector<char> keys(numOfEntries);
+        for (unsigned i = 0; i < numOfEntries; i++) {
+            keys[i] = numOfEntries - 1 - i; // Store in descending order
+        }
+
+        for (char &k : keys) {
+            std::cout << "keys: " << static_cast<int>(k) << std::endl;
+            prepareKeyAndRid(k, key, rid, empNameAttr.length);
+            ASSERT_EQ(ix.insertEntry(ixFileHandle, empNameAttr, &key, rid), success)
+                                    << "indexManager::insertEntry() should succeed.";
+
+        }
+        // print BTree, by this time the BTree should have height of 2
+        std::stringstream stream;
+        ASSERT_EQ(ix.printBTree(ixFileHandle, empNameAttr, stream), success)
+                                    << "indexManager::printBTree() should succeed.";
+        validateTree(stream, numOfEntries, numOfEntries, 2, 2);
+    }
+
 
     TEST_F(IX_Test, duplicate_keys_in_one_page) {
         // Checks whether duplicated entries in a page are handled properly.

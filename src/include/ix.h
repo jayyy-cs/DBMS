@@ -5,13 +5,13 @@
 #include <string>
 #include <iostream>
 #include <cstring>
+#include <sstream>
 
 
 #include "pfm.h"
 #include "rbfm.h" // for some type declarations only, e.g., RID and Attribute
 
 # define IX_EOF (-1)  // end of the index scan
-# define ORDER 2  // Maximum keys per B+ Tree node
 
 namespace PeterDB {
 
@@ -22,51 +22,361 @@ namespace PeterDB {
     enum KeyType { TYPE_INT, TYPE_REAL, TYPE_VARCHAR };
     struct Key {
         KeyType type;
-        union {
-            int intKey;
-            float floatKey;
-            char varcharKey[100];  // Fixed size VARCHAR (adjust as needed)
-        };
-        int varcharLength;  // Only used when type == TYPE_VARCHAR
+        std::vector<char> data; // Flexible storage for any type.
 
-        Key(int value) : type(TYPE_INT), intKey(value), varcharLength(0) {}
+        Key() : type(TYPE_INT), data(sizeof(int), 0) {}  // Default constructor.
 
-        Key(float value) : type(TYPE_REAL), floatKey(value), varcharLength(0) {}
+        Key(int value) : type(TYPE_INT), data(sizeof(int)) {
+            memcpy(data.data(), &value, sizeof(int));
+        }
 
-        Key(const char* str, int len) : type(TYPE_VARCHAR), varcharLength(len) {
-            memset(varcharKey, 0, sizeof(varcharKey));
-            memcpy(varcharKey, str, len > 99 ? 99 : len);
+        Key(float value) : type(TYPE_REAL), data(sizeof(float)) {
+            memcpy(data.data(), &value, sizeof(float));
+        }
+
+        Key(const char* str, int len) : type(TYPE_VARCHAR), data(len) {
+            data.assign(str, str + len);
         }
 
         bool operator<(const Key& other) const {
-            if (type != other.type) return false;
-            if (type == TYPE_INT) return intKey < other.intKey;
-            if (type == TYPE_REAL) return floatKey < other.floatKey;
-            if (type == TYPE_VARCHAR) return strncmp(varcharKey, other.varcharKey, 100) < 0;
+            if (type != other.type) return type < other.type;
+            switch (type) {
+                case TYPE_INT: return *(int*)data.data() < *(int*)other.data.data();
+                case TYPE_REAL: return *(float*)data.data() < *(float*)other.data.data();
+                case TYPE_VARCHAR: return data < other.data;
+            }
             return false;
         }
 
         bool operator==(const Key& other) const {
             if (type != other.type) return false;
-            if (type == TYPE_INT) return intKey == other.intKey;
-            if (type == TYPE_REAL) return floatKey == other.floatKey;
-            if (type == TYPE_VARCHAR) return strncmp(varcharKey, other.varcharKey, 100) == 0;
+            switch (type) {
+                case TYPE_INT: return *(int*)data.data() == *(int*)other.data.data();
+                case TYPE_REAL: return *(float*)data.data() == *(float*)other.data.data();
+                case TYPE_VARCHAR: return data == other.data;
+            }
             return false;
+        }
+
+        std::string toString() const {
+            std::ostringstream keyStream;
+            if (type == TYPE_INT) {
+                keyStream << *reinterpret_cast<const int *>(data.data());
+            } else if (type == TYPE_REAL) {
+                keyStream << *reinterpret_cast<const float *>(data.data());
+            } else if (type == TYPE_VARCHAR) {
+                keyStream << std::string(data.begin(), data.end());
+            }
+            return keyStream.str();
         }
     };
 
+    struct SlotDirectoryEntry {
+        uint16_t offset;
+        uint16_t length;
+    };
+
+    struct PageMetadata {
+        bool isLeaf;             // 1 byte
+        int16_t keyCount;        // 2 bytes
+        int16_t parentPage;      // 2 bytes
+        int16_t nextLeaf;        // 2 bytes
+        uint16_t freeSpaceOffset;// 2 bytes
+        uint16_t freeSpace;      // 2 bytes
+        uint16_t slotNum;        // 2 bytes
+        // Total: 13 bytes
+    };
+
     struct BTreePage {
-        bool isLeaf;        // 4 bytes (indicates if it's a leaf)
-        int keyCount;       // 4 bytes (number of keys in this node)
-        int parentPage;     // 4 bytes (page ID of parent, -1 if root)
+        std::vector<char> data;
 
-        // Internal nodes:
-        Key keys[ORDER + 1];    // Stores keys +1 for temp. overflow
-        int children[ORDER + 2]; // Stores child page numbers +1 for temp. overflow
+        BTreePage() : data(PAGE_SIZE, 0) {}
 
-        // Leaf nodes:
-        std::vector<RID> ridList[ORDER + 1];
-        int nextLeaf;       // Page number of the next leaf node (-1 if last)
+        PageMetadata getMetadata() {
+            PageMetadata meta;
+            memcpy(&meta, &data[PAGE_SIZE - sizeof(PageMetadata)], sizeof(PageMetadata));
+            return meta;
+        }
+
+        void setMetadata(const PageMetadata &meta) {
+            memcpy(&data[PAGE_SIZE - sizeof(PageMetadata)], &meta, sizeof(PageMetadata));
+        }
+
+        SlotDirectoryEntry getSlot(uint16_t index) {
+            SlotDirectoryEntry entry;
+            memcpy(&entry, &data[PAGE_SIZE - sizeof(PageMetadata) - (index + 1) * sizeof(SlotDirectoryEntry)], sizeof(SlotDirectoryEntry));
+            return entry;
+        }
+
+        void setSlot(uint16_t index, const SlotDirectoryEntry &entry) {
+            memcpy(&data[PAGE_SIZE - sizeof(PageMetadata) - (index + 1) * sizeof(SlotDirectoryEntry)], &entry, sizeof(SlotDirectoryEntry));
+        }
+
+        RC insertEntry(const Key& key, const std::vector<RID>& ridsOrChildPages) {
+            PageMetadata meta = getMetadata();
+
+            uint16_t requiredSize = key.data.size() + sizeof(KeyType) + sizeof(int) + ridsOrChildPages.size() * sizeof(RID);
+            uint16_t spaceNeeded = requiredSize + sizeof(SlotDirectoryEntry);
+
+            if (meta.freeSpace < spaceNeeded)
+                return -1;  // Not enough space
+
+            // Find correct insert position (sorted order)
+            int insertPos = 0;
+            Key existingKey;
+            for (; insertPos < meta.slotNum; insertPos++) {
+                readKey(insertPos, existingKey);
+                if (key < existingKey) break;  // Found the correct position
+            }
+
+            // Shift existing entries to the right
+            for (int j = meta.slotNum; j > insertPos; j--) {
+                SlotDirectoryEntry prevSlot = getSlot(j - 1);
+                setSlot(j, prevSlot);  // Move slot entries
+            }
+
+            // Insert data into free space
+            uint16_t offset = meta.freeSpaceOffset;
+            memcpy(&data[offset], &key.type, sizeof(KeyType));
+            offset += sizeof(KeyType);
+
+            int keyLen = key.data.size();
+            memcpy(&data[offset], &keyLen, sizeof(int));
+            offset += sizeof(int);
+
+            memcpy(&data[offset], key.data.data(), key.data.size());
+            offset += key.data.size();
+
+            for (const RID& rid : ridsOrChildPages) {
+                memcpy(&data[offset], &rid, sizeof(RID));
+                offset += sizeof(RID);
+            }
+
+            // Update slot directory for the new entry
+            SlotDirectoryEntry newEntry{meta.freeSpaceOffset, requiredSize};
+            setSlot(insertPos, newEntry);
+
+            // Update metadata
+            meta.slotNum++;
+            meta.keyCount++;
+            meta.freeSpaceOffset += requiredSize;
+            meta.freeSpace -= spaceNeeded;
+
+            setMetadata(meta);
+            return 0;
+        }
+
+        RC insertInternalEntry(const Key& key, RID rightChild) {
+            PageMetadata meta = getMetadata();
+
+            uint16_t requiredSize = key.data.size() + sizeof(KeyType) + sizeof(int) + sizeof(RID); // Key + RightChild as RID
+            uint16_t spaceNeeded = requiredSize + sizeof(SlotDirectoryEntry);
+
+            if (meta.freeSpace < spaceNeeded)
+                return -1;  // Not enough space
+
+            // **Step 1: Find the correct insert position (sorted order)**
+            int insertPos = 0;
+            Key existingKey;
+            for (; insertPos < meta.slotNum; insertPos++) {
+                readKey(insertPos, existingKey);
+                if (key < existingKey) break;
+            }
+
+            // **Step 2: Shift entries right to make space**
+            for (int j = meta.slotNum; j > insertPos; j--) {
+                SlotDirectoryEntry prevSlot = getSlot(j - 1);
+                setSlot(j, prevSlot);  // Move slot entries
+            }
+
+            // **Step 3: Insert key and right child pointer as RID**
+            uint16_t offset = meta.freeSpaceOffset;
+            memcpy(&data[offset], &key.type, sizeof(KeyType));
+            offset += sizeof(KeyType);
+
+            int keyLen = key.data.size();
+            memcpy(&data[offset], &keyLen, sizeof(int));
+            offset += sizeof(int);
+
+            memcpy(&data[offset], key.data.data(), key.data.size());
+            offset += key.data.size();
+
+            // **Insert right child pointer as RID (pageNum, slotNum)**
+            memcpy(&data[offset], &rightChild, sizeof(RID));
+            offset += sizeof(RID);
+
+            // **Update slot directory**
+            SlotDirectoryEntry newEntry{meta.freeSpaceOffset, requiredSize};
+            setSlot(insertPos, newEntry);
+
+            // **Update metadata**
+            meta.slotNum++;
+            meta.keyCount++;
+            meta.freeSpaceOffset += requiredSize;
+            meta.freeSpace -= spaceNeeded;
+
+            setMetadata(meta);
+            return 0;
+        }
+
+        void readKey(uint16_t slotIndex, Key &key) {
+            SlotDirectoryEntry slot = getSlot(slotIndex);
+            uint16_t offset = slot.offset;
+
+            // Read KeyType
+            key.type = *reinterpret_cast<KeyType *>(&data[offset]);
+            offset += sizeof(KeyType);
+
+            // Read Key Data
+            int keyLen = *reinterpret_cast<int *>(&data[offset]);
+            offset += sizeof(int);
+
+            key.data.resize(keyLen);
+            memcpy(key.data.data(), &data[offset], keyLen);
+        }
+
+        RID getLeftmostChildPointerRID() {
+            RID leftmostChild;
+            memcpy(&leftmostChild, data.data(), sizeof(RID));
+            return leftmostChild;
+        }
+
+        void setLeftmostChildPointer(const RID &leftmostChild) {
+            memcpy(data.data(), &leftmostChild, sizeof(RID));
+        }
+
+        int getChildPointer(uint16_t slotIndex) {
+            SlotDirectoryEntry slot = getSlot(slotIndex);
+            uint16_t offset = slot.offset;
+
+            // **Skip KeyType**
+            offset += sizeof(KeyType);
+
+            // **Skip Key Length (for correct alignment)**
+            int keyLen;
+            memcpy(&keyLen, &data[offset], sizeof(int));
+            offset += sizeof(int) + keyLen;
+
+            // **Read Right Child Pointer**
+            int childPageNum;
+            memcpy(&childPageNum, &data[offset], sizeof(int));
+
+            return childPageNum;
+        }
+
+        RID getChildPointerRID(uint16_t slotIndex) {
+            SlotDirectoryEntry slot = getSlot(slotIndex);
+            uint16_t offset = slot.offset;
+
+            // **Skip KeyType**
+            offset += sizeof(KeyType);
+
+            // **Skip Key Length**
+            int keyLen;
+            memcpy(&keyLen, &data[offset], sizeof(int));
+            offset += sizeof(int) + keyLen;
+
+            // **Read and Return Full RID**
+            RID childRID;
+            memcpy(&childRID, &data[offset], sizeof(RID));
+            return childRID;
+        }
+
+        void readEntry(uint16_t slotIndex, Key &key, std::vector<RID> &rids) {
+            SlotDirectoryEntry slot = getSlot(slotIndex);
+            uint16_t offset = slot.offset;
+
+            // Read KeyType
+            key.type = *reinterpret_cast<KeyType *>(&data[offset]);
+            offset += sizeof(KeyType);
+
+            // Read Key Data
+            int keyLen = *reinterpret_cast<int *>(&data[offset]);
+            offset += sizeof(int);
+
+            key.data.resize(keyLen);
+            memcpy(key.data.data(), &data[offset], keyLen);
+            offset += keyLen;
+
+            // Read RIDs
+            size_t numRIDs = (slot.length - (sizeof(KeyType) + sizeof(int) + keyLen)) / sizeof(RID);
+            rids.resize(numRIDs);
+
+            memcpy(rids.data(), &data[offset], numRIDs * sizeof(RID));
+        }
+
+        RC updateEntry(uint16_t slotIndex, const Key &key, const std::vector<RID> &rids) {
+            PageMetadata meta = getMetadata();
+            SlotDirectoryEntry slot = getSlot(slotIndex);
+            uint16_t offset = slot.offset;
+
+            // Calculate new required space
+            uint16_t newSize = sizeof(KeyType) + sizeof(int) + key.data.size() + rids.size() * sizeof(RID);
+            int diff = newSize - slot.length;
+
+            if (meta.freeSpace < diff) return -1; // Not enough space
+
+            // **Step 1: Find the first slot with offset > current key offset**
+            uint16_t shiftStartOffset = offset + slot.length;  // Start shifting from the end of this key's data
+            for (uint16_t i = 0; i < meta.slotNum; i++) {
+                SlotDirectoryEntry otherSlot = getSlot(i);
+                if (otherSlot.offset > slot.offset) {
+                    shiftStartOffset = std::min(shiftStartOffset, otherSlot.offset);
+                }
+            }
+
+            // **Step 2: Shift right from shiftStartOffset to freeSpaceOffset**
+            uint16_t moveSize = meta.freeSpaceOffset - shiftStartOffset;
+            if (moveSize > 0) {
+                memmove(&data[shiftStartOffset + diff], &data[shiftStartOffset], moveSize);
+            }
+
+            // **Step 3: Update affected slot entries**
+            for (uint16_t i = 0; i < meta.slotNum; i++) {
+                SlotDirectoryEntry otherSlot = getSlot(i);
+                if (otherSlot.offset >= shiftStartOffset) {
+                    otherSlot.offset += diff;
+                    setSlot(i, otherSlot);
+                }
+            }
+
+            // **Step 4: Update the target key entry in-place**
+            offset = slot.offset;
+            memcpy(&data[offset], &key.type, sizeof(KeyType));
+            offset += sizeof(KeyType);
+
+            int keyLen = key.data.size();
+            memcpy(&data[offset], &keyLen, sizeof(int));
+            offset += sizeof(int);
+            memcpy(&data[offset], key.data.data(), key.data.size());
+            offset += key.data.size();
+
+            // Update RIDs
+            memcpy(&data[offset], rids.data(), rids.size() * sizeof(RID));
+
+            // **Step 5: Update slot directory and metadata**
+            slot.length = newSize;
+            setSlot(slotIndex, slot);
+            meta.freeSpaceOffset += diff;
+            meta.freeSpace -= diff;
+            setMetadata(meta);
+
+            return 0;
+        }
+
+        void clearEntries() {
+            PageMetadata meta = getMetadata();
+
+            // Reset slot directory and free space tracking
+            meta.slotNum = 0;
+            meta.keyCount = 0;
+            meta.freeSpaceOffset = 0;
+            meta.freeSpace = PAGE_SIZE - sizeof(PageMetadata);
+
+            // Set updated metadata back
+            setMetadata(meta);
+        }
+
     };
 
     class IndexManager {
@@ -104,7 +414,7 @@ namespace PeterDB {
         // Print the B+ tree in pre-order (in a JSON record format)
         RC printBTree(IXFileHandle &ixFileHandle, const Attribute &attribute, std::ostream &out) const;
         RC printBTreeHelper(IXFileHandle &ixFileHandle, int pageNum, const Attribute &attribute, std::ostringstream &jsonOut) const;
-        RC insertIntoParent(IXFileHandle &ixFileHandle, int parentPage, Key promoteKey, int newChildPage);
+        RC insertIntoParent(IXFileHandle &ixFileHandle, int16_t parentPage, Key promoteKey, int newChildPage);
         Key convertToKey(const Attribute &attribute, const void *key);
 
 
