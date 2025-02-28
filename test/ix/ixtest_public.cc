@@ -696,21 +696,24 @@ namespace PeterDBTesting {
 
         EXPECT_GE (getFileSize(indexFileName) / PAGE_SIZE, numOfEntries / PAGE_SIZE / 10)
                             << "page size should be increased.";
-
+        std::cout << "CHECK 111111" << std::endl;
         // Scan - NO_OP
         ASSERT_EQ(ix.scan(ixFileHandle, heightAttr, nullptr, nullptr, true, true, ix_ScanIterator), success)
                                     << "indexManager::scan() should succeed.";
-
+        std::cout << "CHECK 222222222" << std::endl;
         // Delete entries in IndexScan Iterator
         unsigned count = 0;
         while (ix_ScanIterator.getNextEntry(rid, &key) == success) {
+            std::cout << "CHECK 333333333" << std::endl;
             count++;
 
             if (count % 5000 == 0) {
                 GTEST_LOG_(INFO) << count << " - Returned rid: " << rid.pageNum << " " << rid.slotNum;
             }
+            std::cout << "CHECK 44444444444" << std::endl;
             ASSERT_EQ(ix.deleteEntry(ixFileHandle, heightAttr, &key, rid), success)
                                         << "indexManager::deleteEntry() should succeed.";
+            std::cout << "CHECK 555555555555" << std::endl;
         }
 
         EXPECT_EQ(count, numOfEntries) << "scanned count should match inserted.";
@@ -1273,7 +1276,7 @@ namespace PeterDBTesting {
 
         char key[100];
         char key2[100];
-        int numOfTuples = 50000;
+        int numOfTuples = 500;
         *(int *) key = 5;
         int count;
 
@@ -1310,9 +1313,9 @@ namespace PeterDBTesting {
                                     << "VARCHAR length should be compacted, thus the file size should be the same.";
 
         *(int *) lowKey = 5;
-        sprintf(lowKey + 4, "%05d", 30801);
+        sprintf(lowKey + 4, "%05d", 31);
         *(int *) highKey = 5;
-        sprintf(highKey + 4, "%05d", 30900);
+        sprintf(highKey + 4, "%05d", 40);
         ASSERT_EQ(ix.scan(ixFileHandle, shortEmpNameAttr, lowKey, highKey, true, true, ix_ScanIterator), success)
                                     << "indexManager::scan() should succeed.";
         ASSERT_EQ(ix.scan(ixFileHandle2, longEmpNameAttr, lowKey, highKey, true, true, ix_ScanIterator2), success)

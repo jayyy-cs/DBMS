@@ -166,6 +166,7 @@ namespace PeterDB {
             ixFileHandle.writePage(currentPage, leafNode.data.data());
             return 0;
         }
+
         SPLIT_LEAF:
         {
             //  **Step 5: Leaf is Full – Split it**
@@ -193,7 +194,7 @@ namespace PeterDB {
                 }
             }
 
-            //  If the key does not exist, insert it as a new key-RID pair
+            // 🆕 If the key does not exist, insert it as a new key-RID pair
             if (!keyExists) {
                 allEntries.emplace_back(newKey, std::vector<RID>{rid});
             }
@@ -203,7 +204,7 @@ namespace PeterDB {
               [](const std::pair<Key, std::vector<RID>> &a, const std::pair<Key, std::vector<RID>> &b) {
                   return a.first < b.first;});
 
-            //  **Split the Entries**
+            // 🔹 **Split the Entries**
             int mid = allEntries.size() / 2;
             Key promoteKey = allEntries[mid].first;
 
@@ -288,7 +289,6 @@ namespace PeterDB {
             return insertIntoParent(ixFileHandle, leafMeta.parentPage, promoteKey, newLeafPageNum);
         }
     }
-
     RC IndexManager::insertIntoParent(IXFileHandle &ixFileHandle, int16_t parentPage, Key promoteKey, int newChildPage) {
         void *pageData = malloc(PAGE_SIZE);
         if (!pageData) return -1;
@@ -724,9 +724,11 @@ namespace PeterDB {
 
         while (true) {
 
+
             while (currentSlot < meta.slotNum) {
                 Key entryKey;
                 currentNode.readEntry(currentSlot, entryKey, currentRIDs);
+
 
                 // **Step 2: Handle Five Possible Cases**
                 bool withinRange = false;
@@ -742,6 +744,7 @@ namespace PeterDB {
                 } else { // **Case 4: Scan Between LowKey and HighKey**
                     Key scanLowKey = convertToKey(attribute, lowKey);
                     Key scanHighKey = convertToKey(attribute, highKey);
+
 
                     if (scanLowKey == scanHighKey) {
                         withinRange = (entryKey == scanLowKey);
@@ -783,7 +786,7 @@ namespace PeterDB {
             }
             // **Step 2: Move to the Next Leaf Node**
             if (meta.nextLeaf == -1) return IX_EOF; // End of scan
-
+            
 
             if (ixfileHandle->readPage(meta.nextLeaf, currentNode.data.data()) != 0) {
                 return -1;
