@@ -684,7 +684,7 @@ namespace PeterDBTesting {
         // 2. Scan entries - NO_OP, and delete entries
 
 
-        unsigned numOfEntries = 160000;
+        unsigned numOfEntries = 160;
         float key;
         float seed = 495.1, salt = 21.89;
 

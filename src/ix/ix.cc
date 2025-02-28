@@ -288,6 +288,7 @@ namespace PeterDB {
             return insertIntoParent(ixFileHandle, leafMeta.parentPage, promoteKey, newLeafPageNum);
         }
     }
+
     RC IndexManager::insertIntoParent(IXFileHandle &ixFileHandle, int16_t parentPage, Key promoteKey, int newChildPage) {
         void *pageData = malloc(PAGE_SIZE);
         if (!pageData) return -1;

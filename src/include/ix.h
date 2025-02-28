@@ -319,8 +319,13 @@ namespace PeterDB {
             uint16_t newSize = sizeof(KeyType) + sizeof(int) + key.data.size() + rids.size() * sizeof(RID);
             int diff = newSize - slot.length;
 
-            if (meta.freeSpace < diff) return -1; // Not enough space
-
+            if (meta.freeSpace < diff) {
+                meta.freeSpaceOffset += diff;  // **Ensure freeSpaceOffset moves forward**
+                meta.freeSpace -= diff;        // **Ensure freeSpace is updated**
+                setMetadata(meta);
+                return -1; // Not enough space
+            }
+            
             // **Step 1: Find the first slot with offset > current key offset**
             uint16_t shiftStartOffset = offset + slot.length;  // Start shifting from the end of this key's data
             for (uint16_t i = 0; i < meta.slotNum; i++) {
