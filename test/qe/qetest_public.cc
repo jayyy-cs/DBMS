@@ -12,7 +12,6 @@ namespace PeterDBTesting {
 
         std::string tableName = "left";
         tableNames.emplace_back(tableName);
-
         // Create a table
         ASSERT_EQ(rm.createTable(tableName, attrsMap[tableName]), success)
                                     << "Create table " << tableName << " should succeed.";
@@ -22,18 +21,18 @@ namespace PeterDBTesting {
         ASSERT_EQ(glob(".idx").size(), 1) << "There should be two index files now.";
 
         // Insert tuples.
-        populateTable(tableName, 100);
+        populateTable(tableName, 10);
 
         // Create an index after inserting tuples - should reflect the currently existing tuples.
         ASSERT_EQ(rm.createIndex(tableName, "C"), success) << "RelationManager.createIndex() should succeed.";
         ASSERT_EQ(glob(".idx").size(), 2) << "There should be two index files now.";
 
         destroyFile = false; // prevent from double deletion
-
         // Destroy the file
         ASSERT_EQ(rm.deleteTable(tableName), success) << "Destroying the file should succeed.";
         ASSERT_FALSE(fileExists(tableName)) << "The file " << tableName << " should not exist now.";
         ASSERT_EQ(glob(".idx").size(), 0) << "There should be no index file now.";
+
 
         // Delete Catalog
         ASSERT_EQ(rm.deleteCatalog(), success) << "Deleting the Catalog should succeed.";

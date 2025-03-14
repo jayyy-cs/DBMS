@@ -786,7 +786,7 @@ namespace PeterDB {
             }
             // **Step 2: Move to the Next Leaf Node**
             if (meta.nextLeaf == -1) return IX_EOF; // End of scan
-            
+
 
             if (ixfileHandle->readPage(meta.nextLeaf, currentNode.data.data()) != 0) {
                 return -1;

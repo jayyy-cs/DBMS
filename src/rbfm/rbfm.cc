@@ -304,17 +304,20 @@ namespace PeterDB {
                                             const RID &rid) {
          // Step 1: Validate Input
         if (rid.pageNum >= fileHandle.getNumberOfPages()) {
+            std::cerr << "[deleteRecord ERROR] Invalid page number." << std::endl;
             return -1; // Invalid page number
         }
 
         char *pageBuffer = (char *)malloc(PAGE_SIZE); // Allocate memory for the page
         if (pageBuffer == nullptr) {
+            std::cerr << "[deleteRecord ERROR] Failed to allocate memory." << std::endl;
             return -1; // Memory allocation failure
         }
 
         // Step 2: Read Page
         if (fileHandle.readPage(rid.pageNum, pageBuffer) != 0) {
             free(pageBuffer);
+            std::cerr << "[deleteRecord ERROR] read PageNum failed." << std::endl;
             return -1; // Failed to read page
         }
 
@@ -331,6 +334,7 @@ namespace PeterDB {
         // Validate Slot
         if (recordEndOffset == 0 && recordSize == 0) {
             free(pageBuffer);
+            std::cerr << "[deleteRecord ERROR] recordEndOffset == 0 && recordSize == 0" << std::endl;
             return -1; // Slot is already empty or invalid
         }
 
@@ -384,6 +388,7 @@ namespace PeterDB {
         // Step 8: Write Page Back
         if (fileHandle.writePage(rid.pageNum, pageBuffer) != 0) {
             free(pageBuffer);
+            std::cerr << "[deleteRecord ERROR] write page failed." << std::endl;
             return -1; // Failed to write page
         }
 

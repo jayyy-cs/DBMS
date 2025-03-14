@@ -47,6 +47,8 @@ namespace PeterDB {
         std::unordered_map<std::string, std::vector<Attribute>> attributesCache;
         FileHandle tablesFileHandle;
         FileHandle columnsFileHandle;
+        FileHandle indexesFileHandle;
+
     public:
         static RelationManager &instance();
 
@@ -54,6 +56,7 @@ namespace PeterDB {
                                         int id, const std::string &name, const std::string &fileName);
         RC insertColumnsCatalog(FileHandle &fileHandle, const std::vector<Attribute> &recordDescriptor,
                                         int tableID, const std::string &columnName, int type, int length,int position);
+
         RC createCatalog();
 
         RC deleteCatalog();
@@ -111,6 +114,7 @@ namespace PeterDB {
 
         std::vector<Attribute> tablesAttributes;
         std::vector<Attribute> columnsAttributes;
+        std::vector<Attribute> indexesAttributes;
 
 
     protected:

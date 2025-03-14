@@ -23,7 +23,7 @@ namespace PeterDB {
         if (existingFile.is_open()) {
             std::cout << "File already exists" << std::endl;
             existingFile.close();
-            return -1; // File already exists
+            return -1;
         }
 
         // Create a new empty file
@@ -236,7 +236,7 @@ namespace PeterDB {
         file.read(static_cast<char *>(data), PAGE_SIZE);
         if (!file.good()) {
             file.close();
-            std::cerr << "[readPage ERROR] Failed to read the page into buffer." << std::endl;
+            //std::cerr << "[readPage ERROR] Failed to read the page into buffer." << std::endl;
             return -1; // Failed to read the page
         }
 
