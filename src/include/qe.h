@@ -149,6 +149,8 @@ namespace PeterDB {
             for (Attribute &attribute : attributes) {
                 attribute.name = tableName + "." + attribute.name;
             }
+
+            return 0;
         };
 
         ~IndexScan() override {
@@ -169,6 +171,12 @@ namespace PeterDB {
 
         // For attribute in std::vector<Attribute>, name it as rel.attr
         RC getAttributes(std::vector<Attribute> &attrs) const override;
+    private:
+        Iterator *input;
+        Condition condition;
+
+        int extractAttribute(const void *data, const std::vector<Attribute> &attrs, const std::string &attrName, void *attrValue);
+        bool evaluateCondition(const void *attrValue, AttrType type);
     };
 
     class Project : public Iterator {

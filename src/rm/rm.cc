@@ -5,7 +5,6 @@
 #include <iostream>
 #include <ostream>
 #include <cmath>
-#include <map>
 
 namespace PeterDB {
     RelationManager &RelationManager::instance() {
@@ -1000,14 +999,14 @@ namespace PeterDB {
 
     RM_IndexScanIterator::RM_IndexScanIterator() = default;
 
-    RM_IndexScanIterator::~RM_IndexScanIterator() = default;
+    RM_IndexScanIterator::~RM_IndexScanIterator() {close();};
 
     RC RM_IndexScanIterator::getNextEntry(RID &rid, void *key){
-        return -1;
+        return ixScanIterator.getNextEntry(rid, key);
     }
 
     RC RM_IndexScanIterator::close(){
-        return -1;
+        return ixScanIterator.close();
     }
 
 } // namespace PeterDB

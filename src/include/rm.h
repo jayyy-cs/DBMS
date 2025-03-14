@@ -5,6 +5,7 @@
 #include <vector>
 #include <unordered_map>
 
+#include "ix.h"
 #include "src/include/rbfm.h"
 
 namespace PeterDB {
@@ -38,6 +39,8 @@ namespace PeterDB {
         // "key" follows the same format as in IndexManager::insertEntry()
         RC getNextEntry(RID &rid, void *key);    // Get next matching entry
         RC close();                              // Terminate index scan
+    private:
+        IX_ScanIterator ixScanIterator;
     };
 
     // Relation Manager

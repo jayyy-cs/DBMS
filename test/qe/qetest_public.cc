@@ -21,7 +21,7 @@ namespace PeterDBTesting {
         ASSERT_EQ(glob(".idx").size(), 1) << "There should be two index files now.";
 
         // Insert tuples.
-        populateTable(tableName, 10);
+        populateTable(tableName, 100);
 
         // Create an index after inserting tuples - should reflect the currently existing tuples.
         ASSERT_EQ(rm.createIndex(tableName, "C"), success) << "RelationManager.createIndex() should succeed.";
@@ -55,13 +55,16 @@ namespace PeterDBTesting {
         unsigned compVal = 51;
         PeterDB::Condition cond{"left.B", PeterDB::LE_OP, false, "", {PeterDB::TypeInt, inBuffer}};
         *(unsigned *) cond.rhsValue.data = compVal;
+        std::cout << "CHECK HERE 1" << std::endl;
 
         // Create Filter
         PeterDB::Filter filter(&ts, cond);
-
+        std::cout << "CHECK HERE 2" << std::endl;
         // Go over the data through iterator
         std::vector<std::string> printed;
+        std::cout << "CHECK HERE 3" << std::endl;
         ASSERT_EQ(filter.getAttributes(attrs), success) << "Filter.getAttributes() should succeed.";
+        std::cout << "CHECK HERE 4" << std::endl;
         while (filter.getNextTuple(outBuffer) != QE_EOF) {
             // Null indicators should be placed in the beginning.
             std::stringstream stream;
