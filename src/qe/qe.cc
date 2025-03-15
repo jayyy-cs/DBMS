@@ -3,6 +3,7 @@
 #include <iostream>
 #include <ostream>
 #include <cmath>
+#include <unordered_map>
 
 namespace PeterDB {
     Filter::Filter(Iterator *input, const Condition &condition) {
@@ -219,7 +220,40 @@ namespace PeterDB {
         return 0;
     }
 
-    BNLJoin::BNLJoin(Iterator *leftIn, TableScan *rightIn, const Condition &condition, const unsigned int numPages) {
+    BNLJoin::BNLJoin(Iterator *leftIn, TableScan *rightIn, const Condition &condition, const unsigned int numPages)
+        : leftIn(leftIn), rightIn(rightIn), condition(condition), numPages(numPages), totalMemoryUsed(0) {
+        leftIn->getAttributes(leftAttrs);
+        rightIn->getAttributes(rightAttrs);
+
+        // Concatenate left and right attributes for output schema
+        joinedAttrs = leftAttrs;
+        joinedAttrs.insert(joinedAttrs.end(), rightAttrs.begin(), rightAttrs.end());
+        // Identify the join attributes in both relations
+        leftAttrIndex = -1;
+        rightAttrIndex = -1;
+
+        for (size_t i = 0; i < leftAttrs.size(); i++) {
+            if (leftAttrs[i].name == condition.lhsAttr) {
+                leftAttrIndex = i;
+                leftAttrType = leftAttrs[i].type;
+                break;
+            }
+        }
+
+        for (size_t i = 0; i < rightAttrs.size(); i++) {
+            if (rightAttrs[i].name == condition.rhsAttr) {
+                rightAttrIndex = i;
+                rightAttrType = rightAttrs[i].type;
+                break;
+            }
+        }
+
+        if (leftAttrIndex == -1 || rightAttrIndex == -1) {
+            std::cerr << "[BNLJoin ERROR] Join attribute not found in either table schema!" << std::endl;
+        }
+
+        // Load the first block of the left table into memory
+        loadLeftBlock();
 
     }
 
@@ -228,11 +262,117 @@ namespace PeterDB {
     }
 
     RC BNLJoin::getNextTuple(void *data) {
-        return -1;
+        while (rightIn->getNextTuple(rightTuple) != QE_EOF) {
+            void *rightKey = extractAttribute(rightTuple, rightAttrs, rightAttrIndex, rightAttrType);
+            std::string rightKeyStr((char *)rightKey, sizeof(int)); // Adjust for type
+
+            if (leftBlock.find(rightKeyStr) != leftBlock.end()) {
+                for (auto &leftTupleData : leftBlock[rightKeyStr]) {
+                    mergeTuples(leftTupleData.data(), rightTuple, data);
+                    return 0; // Found a match
+                }
+            }
+        }
+
+        // End of right table, reset and load the next left block
+        loadLeftBlock();
+
+        // If no more left tuples, join is complete
+        if (leftBlock.empty()) {
+            return QE_EOF;
+        }
+
+        return getNextTuple(data); // Recursive call to continue join
     }
 
     RC BNLJoin::getAttributes(std::vector<Attribute> &attrs) const {
-        return -1;
+        attrs = joinedAttrs;
+        return 0;
+    }
+
+    void BNLJoin::loadLeftBlock() {
+        leftBlock.clear();
+        totalMemoryUsed = 0;
+
+        char tuple[PAGE_SIZE];
+
+        while (leftIn->getNextTuple(tuple) != QE_EOF) {
+            void *key = extractAttribute(tuple, leftAttrs, leftAttrIndex, leftAttrType);
+
+            std::vector<char> tupleData((char *)tuple, (char *)tuple + PAGE_SIZE);
+            std::string keyStr((char *)key, sizeof(int)); // Adjust for type
+
+            leftBlock[keyStr].push_back(tupleData);
+            totalMemoryUsed += PAGE_SIZE;
+
+            // Stop loading if memory limit is reached
+            if (totalMemoryUsed >= numPages * PAGE_SIZE) {
+                break;
+            }
+        }
+
+        // Reset right table for the next pass
+        rightIn->setIterator();
+    }
+
+    void *BNLJoin::extractAttribute(const void *tuple, const std::vector<Attribute> &attrs, int attrIndex, AttrType type) {
+        int offset = ceil((float)attrs.size() / 8);  // Skip null indicator
+
+        for (int i = 0; i < attrIndex; i++) {
+            if (attrs[i].type == TypeInt || attrs[i].type == TypeReal) {
+                offset += sizeof(int);
+            } else {
+                int varcharLen;
+                memcpy(&varcharLen, (char *)tuple + offset, sizeof(int));
+                offset += sizeof(int) + varcharLen;
+            }
+        }
+
+        return (void *)((char *)tuple + offset);
+    }
+
+    void BNLJoin::mergeTuples(const void *leftTuple, const void *rightTuple, void *outputTuple) {
+        int leftNullIndicatorSize = ceil((float)leftAttrs.size() / 8);
+        int rightNullIndicatorSize = ceil((float)rightAttrs.size() / 8);
+        int outputNullIndicatorSize = ceil((float)(leftAttrs.size() + rightAttrs.size()) / 8);
+
+        char *outputData = (char *)outputTuple;
+        memset(outputData, 0, outputNullIndicatorSize);
+
+        int leftOffset = leftNullIndicatorSize;
+        int rightOffset = rightNullIndicatorSize;
+        int outputOffset = outputNullIndicatorSize;
+
+        memcpy(outputData, leftTuple, leftNullIndicatorSize);
+        memcpy(outputData + leftNullIndicatorSize, rightTuple, rightNullIndicatorSize);
+
+        for (const auto &attr : leftAttrs) {
+            if (attr.type == TypeInt || attr.type == TypeReal) {
+                memcpy(outputData + outputOffset, (char *)leftTuple + leftOffset, sizeof(int));
+                outputOffset += sizeof(int);
+                leftOffset += sizeof(int);
+            } else {
+                int varcharLen;
+                memcpy(&varcharLen, (char *)leftTuple + leftOffset, sizeof(int));
+                memcpy(outputData + outputOffset, (char *)leftTuple + leftOffset, sizeof(int) + varcharLen);
+                outputOffset += sizeof(int) + varcharLen;
+                leftOffset += sizeof(int) + varcharLen;
+            }
+        }
+
+        for (const auto &attr : rightAttrs) {
+            if (attr.type == TypeInt || attr.type == TypeReal) {
+                memcpy(outputData + outputOffset, (char *)rightTuple + rightOffset, sizeof(int));
+                outputOffset += sizeof(int);
+                rightOffset += sizeof(int);
+            } else {
+                int varcharLen;
+                memcpy(&varcharLen, (char *)rightTuple + rightOffset, sizeof(int));
+                memcpy(outputData + outputOffset, (char *)rightTuple + rightOffset, sizeof(int) + varcharLen);
+                outputOffset += sizeof(int) + varcharLen;
+                rightOffset += sizeof(int) + varcharLen;
+            }
+        }
     }
 
     INLJoin::INLJoin(Iterator *leftIn, IndexScan *rightIn, const Condition &condition) {

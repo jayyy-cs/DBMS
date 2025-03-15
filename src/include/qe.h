@@ -214,6 +214,42 @@ namespace PeterDB {
 
         // For attribute in std::vector<Attribute>, name it as rel.attr
         RC getAttributes(std::vector<Attribute> &attrs) const override;
+    private:
+        // Iterators
+        Iterator *leftIn;
+        TableScan *rightIn;
+        // Join condition
+        Condition condition;
+        // Attributes from left & right tables
+        std::vector<Attribute> leftAttrs;
+        std::vector<Attribute> rightAttrs;
+        std::vector<Attribute> joinedAttrs;
+
+        // Hash table for left table block (in-memory buffer)
+        std::unordered_map<std::string, std::vector<std::vector<char>>> leftBlock;
+
+        // Memory constraints
+        unsigned numPages;
+        unsigned totalMemoryUsed;
+
+        // Tracking attribute indices
+        int leftAttrIndex;
+        int rightAttrIndex;
+        AttrType leftAttrType;
+        AttrType rightAttrType;
+
+        // Buffers
+        char leftTuple[PAGE_SIZE];
+        char rightTuple[PAGE_SIZE];
+
+        // Load left table block into memory
+        void loadLeftBlock();
+
+        // Extract attribute value from tuple
+        void *extractAttribute(const void *tuple, const std::vector<Attribute> &attrs, int attrIndex, AttrType type);
+
+        // Merge tuples from left and right tables
+        void mergeTuples(const void *leftTuple, const void *rightTuple, void *outputTuple);
     };
 
     class INLJoin : public Iterator {
