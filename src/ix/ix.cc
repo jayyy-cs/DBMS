@@ -723,49 +723,34 @@ namespace PeterDB {
         PageMetadata meta = currentNode.getMetadata();
 
         while (true) {
-
-
             while (currentSlot < meta.slotNum) {
                 Key entryKey;
                 currentNode.readEntry(currentSlot, entryKey, currentRIDs);
 
-
                 // **Step 2: Handle Five Possible Cases**
                 bool withinRange = false;
+                Key scanLowKey = lowKey ? convertToKey(attribute, lowKey) : Key();
+                Key scanHighKey = highKey ? convertToKey(attribute, highKey) : Key();
 
                 if (lowKey == nullptr && highKey == nullptr) { // Case 1: No Boundaries - Scan Everything
                     withinRange = true;
                 } else if (lowKey != nullptr && highKey == nullptr) { // **Case 2: Scan from LowKey (Inclusive or Exclusive)**
-                    Key scanLowKey = convertToKey(attribute, lowKey);
                     withinRange = (lowKeyInclusive) ? (scanLowKey <= entryKey) : (scanLowKey < entryKey);
                 } else if (lowKey == nullptr && highKey != nullptr) { // **Case 3: Scan Up To HighKey (Inclusive or Exclusive)**
-                    Key scanHighKey = convertToKey(attribute, highKey);
                     withinRange = (highKeyInclusive) ? (entryKey <= scanHighKey) : (entryKey < scanHighKey);
                 } else { // **Case 4: Scan Between LowKey and HighKey**
-                    Key scanLowKey = convertToKey(attribute, lowKey);
-                    Key scanHighKey = convertToKey(attribute, highKey);
-
-
-                    if (scanLowKey == scanHighKey) {
-                        withinRange = (entryKey == scanLowKey);
+                    if (lowKeyInclusive && highKeyInclusive) {
+                        withinRange = (scanLowKey <= entryKey && entryKey <= scanHighKey);
+                    } else if (lowKeyInclusive && !highKeyInclusive) {
+                        withinRange = (scanLowKey <= entryKey && entryKey < scanHighKey);
+                    } else if (!lowKeyInclusive && highKeyInclusive) {
+                        withinRange = (scanLowKey < entryKey && entryKey <= scanHighKey);
                     } else {
-                        // **Case 5: Normal Range Case**
-                        if (lowKeyInclusive && highKeyInclusive) {
-                            withinRange = (scanLowKey <= entryKey && entryKey <= scanHighKey);
-                        } else if (lowKeyInclusive && !highKeyInclusive) {
-                            withinRange = (scanLowKey <= entryKey && entryKey < scanHighKey);
-                        } else if (!lowKeyInclusive && highKeyInclusive) {
-                            withinRange = (scanLowKey < entryKey && entryKey <= scanHighKey);
-                        } else {
-                            withinRange = (scanLowKey < entryKey && entryKey < scanHighKey);
-                        }
+                        withinRange = (scanLowKey < entryKey && entryKey < scanHighKey);
                     }
-
-
                 }
 
                 if (withinRange) {
-
                     // **Copy Key to Output Buffer**
                     memcpy(key, entryKey.data.data(), entryKey.data.size());
                     // **Return the Next Available RID**
@@ -787,7 +772,6 @@ namespace PeterDB {
             // **Step 2: Move to the Next Leaf Node**
             if (meta.nextLeaf == -1) return IX_EOF; // End of scan
 
-
             if (ixfileHandle->readPage(meta.nextLeaf, currentNode.data.data()) != 0) {
                 return -1;
             }
@@ -800,6 +784,14 @@ namespace PeterDB {
     }
 
     RC IX_ScanIterator::close() {
+        if (lowKey) {
+            free(lowKey);
+            lowKey = nullptr;
+        }
+        if (highKey) {
+            free(highKey);
+            highKey = nullptr;
+        }
         ixfileHandle = nullptr;
         currentPage = -1;
         currentSlot = 0;

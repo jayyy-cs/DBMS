@@ -41,6 +41,7 @@ namespace PeterDB {
         RC close();                              // Terminate index scan
 
         IX_ScanIterator ixScanIterator;
+        IXFileHandle ixFileHandle;
     };
 
     // Relation Manager

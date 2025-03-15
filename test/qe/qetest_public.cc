@@ -104,6 +104,7 @@ namespace PeterDBTesting {
         outBuffer = malloc(bufSize);
 
         std::string tableName = "leftvarchar";
+        remove(tableName.c_str());
         createAndPopulateTable(tableName, {"B", "A"}, 1000);
 
         // Set up TableScan
@@ -529,7 +530,6 @@ namespace PeterDBTesting {
         outBuffer = malloc(bufSize);
 
         std::string tableName = "left";
-        remove(tableName.c_str());
         createAndPopulateTable(tableName, {"B", "C"}, 3000);
 
         // Create TableScan
@@ -921,15 +921,12 @@ namespace PeterDBTesting {
         outBuffer = malloc(bufSize);
 
         std::string leftTableName = "left";
-        remove(leftTableName.c_str());
         createAndPopulateTable(leftTableName, {"B", "C"}, numOfTuplesLeft);
 
         std::string rightTableName = "right";
-        remove(rightTableName.c_str());
         createAndPopulateTable(rightTableName, {"B", "C"}, numOfTuplesRight);
 
         std::string anotherRightTableName = "leftvarchar";
-        remove(anotherRightTableName.c_str());
         createAndPopulateTable(anotherRightTableName, {}, numOfTuplesAnotherRight);
 
         // Prepare the iterator and condition

@@ -993,7 +993,48 @@ namespace PeterDB {
                  bool lowKeyInclusive,
                  bool highKeyInclusive,
                  RM_IndexScanIterator &rm_IndexScanIterator){
-        return -1;
+        IndexManager &ix = IndexManager::instance();
+
+        // **Step 1: Get the index file name**
+        std::string indexFileName = tableName + "_" + attributeName + ".idx";
+
+        // **Step 2: Open the index file**
+        if (ix.openFile(indexFileName, rm_IndexScanIterator.ixFileHandle) != 0) {
+            std::cerr << "[indexScan DEBUG] Failed to open index file: " << indexFileName << std::endl;
+            return -1;
+        }
+
+        // **Step 3: Get the Attribute Descriptor**
+        std::vector<Attribute> recordDescriptor;
+        if (getAttributes(tableName, recordDescriptor) != 0) {
+            std::cerr << "[indexScan DEBUG] Failed to get attributes for table: " << tableName << std::endl;
+            return -1;
+        }
+
+        Attribute targetAttribute;
+        bool found = false;
+        for (const auto &attr : recordDescriptor) {
+            if (attr.name == attributeName) {
+                targetAttribute = attr;
+                found = true;
+                break;
+            }
+        }
+
+        if (!found) {
+            std::cerr << "[indexScan DEBUG] Attribute not found in table schema: " << attributeName << std::endl;
+            return -1;
+        }
+
+        // **Step 4: Call `scan()` in `IndexManager` to initialize IX_ScanIterator**
+        if (ix.scan(rm_IndexScanIterator.ixFileHandle, targetAttribute, lowKey, highKey,
+            lowKeyInclusive, highKeyInclusive, rm_IndexScanIterator.ixScanIterator) != 0) {
+            std::cerr << "[indexScan DEBUG] Failed to initialize index scan." << std::endl;
+            return -1;
+        }
+
+
+        return 0;
     }
 
 
@@ -1006,7 +1047,9 @@ namespace PeterDB {
     }
 
     RC RM_IndexScanIterator::close(){
-        return ixScanIterator.close();
+        ixScanIterator.close();
+        IndexManager::instance().closeFile(ixFileHandle);
+        return 0;
     }
 
 } // namespace PeterDB

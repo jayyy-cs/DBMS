@@ -48,7 +48,6 @@ namespace PeterDB {
                     memcpy(attrValue, (char *)data + offset, sizeof(int));
                 } else if (attr.type == TypeReal) {
                     memcpy(attrValue, (char *)data + offset, sizeof(float));
-                    std::cout << "[DEBUG] Extracted REAL " << *(float*)attrValue << " for attribute: " << attr.name << std::endl;
                 } else { // TypeVarChar
                     unsigned varCharLen;
                     memcpy(&varCharLen, (char *)data + offset, sizeof(unsigned));
@@ -82,7 +81,6 @@ namespace PeterDB {
         if (type == TypeInt) {
             memcpy(&intAttr, attrValue, sizeof(int));
             memcpy(&intComp, condition.rhsValue.data, sizeof(int));
-            std::cout << "[DEBUG] Comparing INT " << intAttr << " with " << intComp << std::endl;
             if (condition.op == EQ_OP) return intAttr == intComp;
             if (condition.op == LT_OP) return intAttr < intComp;
             if (condition.op == LE_OP) return intAttr <= intComp;
@@ -92,7 +90,6 @@ namespace PeterDB {
         } else if (type == TypeReal) {
             memcpy(&realAttr, attrValue, sizeof(float));
             memcpy(&realComp, condition.rhsValue.data, sizeof(float));
-            std::cout << "[DEBUG] Comparing REAL " << realAttr << " with " << realComp << std::endl;
             if (condition.op == EQ_OP) return realAttr == realComp;
             if (condition.op == LT_OP) return realAttr < realComp;
             if (condition.op == LE_OP) return realAttr <= realComp;
