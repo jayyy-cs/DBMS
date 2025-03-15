@@ -74,14 +74,14 @@ namespace PeterDB {
     RC PagedFileManager::openFile(const std::string &fileName, FileHandle &fileHandle) {
         // Check if the FileHandle is already occupied
         if (fileHandle.isOccupied) {
-            std::cout << "[openFile ERROR] File already open" << std::endl;
+            std::cerr << "[openFile ERROR] File already open" << std::endl;
             return -1;
         }
 
         /// Check if the file exists
         std::ifstream file(fileName, std::ios::binary);
         if (!file.is_open()) {
-            std::cout << "[openFile ERROR] File is not exist" << std::endl;
+            std::cerr << "[openFile ERROR] File is not exist" << std::endl;
             return -1;
         }
 
@@ -89,7 +89,7 @@ namespace PeterDB {
         char *buffer = (char *)malloc(PAGE_SIZE);
         if (buffer == nullptr) {
             file.close();
-            std::cout << "[openFile ERROR] Fail to prepare the hidden page" << std::endl;
+            std::cerr << "[openFile ERROR] Fail to prepare the hidden page" << std::endl;
             return -1; // Memory allocation failed
         }
 
@@ -97,7 +97,7 @@ namespace PeterDB {
         std::memset(buffer, 0, PAGE_SIZE); // Initialize buffer
         file.read(buffer, PAGE_SIZE);
         if (!file.good()) {
-            std::cout << "[openFile ERROR] Failed to read from hidden page" << std::endl;
+            std::cerr << "[openFile ERROR] Failed to read from hidden page" << std::endl;
             free(buffer);
             file.close();
             return -1;

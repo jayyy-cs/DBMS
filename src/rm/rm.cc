@@ -993,7 +993,45 @@ namespace PeterDB {
                  bool lowKeyInclusive,
                  bool highKeyInclusive,
                  RM_IndexScanIterator &rm_IndexScanIterator){
-        return -1;
+        IndexManager &ix = IndexManager::instance();
+        IXFileHandle ixFileHandle;
+
+        // **Step 1: Open the index file**
+        std::string indexFileName = tableName + "_" + attributeName + ".idx";
+        if (ix.openFile(indexFileName, ixFileHandle) != 0) {
+            std::cerr << "[indexScan DEBUG] Failed to open index file: " << indexFileName << std::endl;
+            return -1;
+        }
+
+        // **Step 2: Retrieve the attribute details**
+        std::vector<Attribute> attrs;
+        if (getAttributes(tableName, attrs) != 0) {
+            std::cerr << "[indexScan DEBUG] Failed to retrieve attributes for table: " << tableName << std::endl;
+            return -1;
+        }
+
+        Attribute targetAttribute;
+        bool found = false;
+        for (const auto &attr : attrs) {
+            if (attr.name == attributeName) {
+                targetAttribute = attr;
+                found = true;
+                break;
+            }
+        }
+        if (!found) {
+            std::cerr << "[indexScan DEBUG] Attribute not found: " << attributeName << " in table: " << tableName << std::endl;
+            return -1;
+        }
+
+        // **Step 3: Initialize IX Scan**
+        IX_ScanIterator ixScanIterator;
+        if (ix.scan(ixFileHandle, targetAttribute, lowKey, highKey,
+                    lowKeyInclusive, highKeyInclusive, rm_IndexScanIterator.ixScanIterator) != 0) {
+            std::cerr << "[indexScan DEBUG] Failed to initialize index scan." << std::endl;
+            return -1;}
+
+        return 0;
     }
 
 

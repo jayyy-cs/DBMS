@@ -190,6 +190,12 @@ namespace PeterDB {
 
         // For attribute in std::vector<Attribute>, name it as rel.attr
         RC getAttributes(std::vector<Attribute> &attrs) const override;
+    private:
+        Iterator *input;  // Input iterator
+        std::vector<Attribute> fullAttrs;  // Full schema from input
+        std::vector<Attribute> projectedAttrs;  // Schema after projection
+        std::vector<std::string> projectedAttrNames;  // Names of attributes to project
+
     };
 
     class BNLJoin : public Iterator {
