@@ -119,26 +119,12 @@ namespace PeterDB {
     : input(input), projectedAttrNames(attrNames){
         input->getAttributes(fullAttrs);
 
-        //DEBUG
-        std::cerr << "[Project DEBUG] Full schema attributes:\n";
-        for (const auto &attr : fullAttrs) {
-            std::cerr << " - " << attr.name << "\n";
-        }
-        //DEBUG END
-
-        std::cerr << "[Project DEBUG] Projected attributes:\n";
         for (const std::string &projAttr : attrNames) {
-            bool found = false;
             for (const Attribute &attr : fullAttrs) {
                 if (attr.name == projAttr) {
                     projectedAttrs.push_back(attr);
-                    std::cerr << " - " << attr.name << " (Added)\n";
-                    found = true;
                     break;
                 }
-            }
-            if (!found) {
-                std::cerr << " - ERROR: Attribute '" << projAttr << "' not found in schema!\n";
             }
         }
     }
@@ -230,10 +216,6 @@ namespace PeterDB {
 
     RC Project::getAttributes(std::vector<Attribute> &attrs) const {
         attrs = projectedAttrs;
-        std::cerr << "[Project DEBUG] Returning projected attributes:\n";
-        for (const auto &attr : projectedAttrs) {
-            std::cerr << " - " << attr.name << "\n";
-        }
         return 0;
     }
 
