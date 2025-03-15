@@ -312,6 +312,12 @@ namespace PeterDB {
         // E.g. Relation=rel, attribute=attr, aggregateOp=MAX
         // output attrName = "MAX(rel.attr)"
         RC getAttributes(std::vector<Attribute> &attrs) const override;
+    private:
+        Iterator *input;
+        Attribute aggAttr;
+        AggregateOp op;
+        bool computed; // Flag to track if aggregation has already been computed
+        float result; // Stores the final aggregated result
     };
 } // namespace PeterDB
 

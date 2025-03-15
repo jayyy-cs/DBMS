@@ -407,9 +407,8 @@ namespace PeterDB {
         return -1;
     }
 
-    Aggregate::Aggregate(Iterator *input, const Attribute &aggAttr, AggregateOp op) {
-
-    }
+    Aggregate::Aggregate(Iterator *input, const Attribute &aggAttr, AggregateOp op)
+    : input(input), aggAttr(aggAttr), op(op), computed(false), result(0) {}
 
     Aggregate::Aggregate(Iterator *input, const Attribute &aggAttr, const Attribute &groupAttr, AggregateOp op) {
 
@@ -420,10 +419,110 @@ namespace PeterDB {
     }
 
     RC Aggregate::getNextTuple(void *data) {
-        return -1;
+        if (computed) {
+            return QE_EOF;
+        }
+
+        char tuple[PAGE_SIZE];
+        int count = 0;
+        float sum = 0;
+        float maxVal = std::numeric_limits<float>::lowest();
+        float minVal = std::numeric_limits<float>::max();
+
+        std::vector<Attribute> fullAttrs;
+        input->getAttributes(fullAttrs);
+        // Determine the correct offset for `aggAttr`
+        int offset = ceil((float) fullAttrs.size() / 8);  // Start after null indicator
+        int attrOffset = -1;
+
+        for (const Attribute &attr : fullAttrs) {
+            if (attr.name == aggAttr.name) {
+                attrOffset = offset;
+                break;
+            }
+            // Move offset based on attribute type
+            if (attr.type == TypeInt || attr.type == TypeReal) {
+                offset += sizeof(int);
+            } else {  // TypeVarChar
+                int varCharLength;
+                memcpy(&varCharLength, (char *)tuple + offset, sizeof(int));
+                offset += sizeof(int) + varCharLength;
+            }
+        }
+
+        if (attrOffset == -1) {
+            std::cerr << "[Aggregate ERROR] Attribute not found in tuple schema: " << aggAttr.name << std::endl;
+            return -1; // Attribute not found
+        }
+
+        // Scan through all tuples to compute aggregation
+        while (input->getNextTuple(tuple) != QE_EOF) {
+            void *attrValue = (char *)tuple + attrOffset; // Extract the correct attribute
+
+            if (aggAttr.type == TypeInt) {
+                int value;
+                memcpy(&value, attrValue, sizeof(int));
+                float convertedValue = (float)value;
+
+                switch (op) {
+                    case MAX: maxVal = std::max(maxVal, convertedValue); break;
+                    case MIN: minVal = std::min(minVal, convertedValue); break;
+                    case SUM:
+                    case AVG: sum += convertedValue; break;
+                    case COUNT: break;
+                }
+            } else if (aggAttr.type == TypeReal) {
+                float value;
+                memcpy(&value, attrValue, sizeof(float));
+
+                switch (op) {
+                    case MAX: maxVal = std::max(maxVal, value); break;
+                    case MIN: minVal = std::min(minVal, value); break;
+                    case SUM:
+                    case AVG: sum += value; break;
+                    case COUNT: break;
+                }
+            }
+
+            count++;
+        }
+
+        // Compute final aggregate result
+        switch (op) {
+            case MAX: result = maxVal; break;
+            case MIN: result = minVal; break;
+            case SUM: result = sum; break;
+            case AVG: result = (count > 0) ? sum / count : 0; break;
+            case COUNT: result = (float)count; break;
+        }
+
+        // Return single tuple with the computed result
+        char *nullIndicator = (char *)data;
+        memset(nullIndicator, 0, 1);
+        memcpy(data + 1, &result, sizeof(float));
+
+        computed = true;
+        return 0;
     }
 
     RC Aggregate::getAttributes(std::vector<Attribute> &attrs) const {
-        return -1;
+        attrs.clear();
+        Attribute outputAttr;
+        outputAttr.name = "";
+
+        switch (op) {
+            case MAX: outputAttr.name += "MAX"; break;
+            case MIN: outputAttr.name += "MIN"; break;
+            case SUM: outputAttr.name += "SUM"; break;
+            case AVG: outputAttr.name += "AVG"; break;
+            case COUNT: outputAttr.name += "COUNT"; break;
+        }
+
+        outputAttr.name += "(" + aggAttr.name + ")";
+        outputAttr.type = TypeReal;
+        outputAttr.length = 4;
+        attrs.push_back(outputAttr);
+
+        return 0;
     }
 } // namespace PeterDB
