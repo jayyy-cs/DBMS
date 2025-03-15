@@ -148,62 +148,80 @@ namespace PeterDB {
     }
 
     RC Project::getNextTuple(void *data) {
-        char inputTuple[PAGE_SIZE];
+         char inputTuple[PAGE_SIZE];
+
+        // Get next tuple from the input iterator
         if (input->getNextTuple(inputTuple) == QE_EOF) {
             return QE_EOF;
         }
+
         // **Null Indicator Handling**
         int fullNullIndicatorSize = ceil((float) fullAttrs.size() / 8);
         int projNullIndicatorSize = ceil((float) projectedAttrs.size() / 8);
 
-        char *inputNullIndicator = (char *) inputTuple;
-        char *outputNullIndicator = (char *) data;
+        char *inputNullIndicator = (char *)inputTuple;
+        char *outputNullIndicator = (char *)data;
         memset(outputNullIndicator, 0, projNullIndicatorSize);
 
         int inputOffset = fullNullIndicatorSize;
         int outputOffset = projNullIndicatorSize;
 
-        for (const Attribute &projAttr : projectedAttrs) {
-            for (unsigned i = 0; i < fullAttrs.size(); i++) {
-                if (projAttr.name == fullAttrs[i].name) {
-                    // Check if attribute is NULL
-                    bool isNull = inputNullIndicator[i / 8] & (1 << (7 - (i % 8)));
-                    if (isNull) {
-                        std::cerr << "[Project DEBUG] Skipping NULL attribute: " << projAttr.name << "\n";
-                        outputNullIndicator[projectedAttrs.size() / 8] |= (1 << (7 - (projectedAttrs.size() % 8)));
-                    } else {
-                        if (projAttr.type == TypeInt) {
-                            int intValue;
-                            memcpy(&intValue, (char *)inputTuple + inputOffset, sizeof(int));
-                            std::cerr << "[Project DEBUG] INT " << projAttr.name << " = " << intValue << "\n";
+        // **Compute offsets dynamically**
+        std::unordered_map<std::string, int> attributeOffsets;
 
-                            memcpy((char *)data + outputOffset, &intValue, sizeof(int));
-                            outputOffset += sizeof(int);
-                            inputOffset += sizeof(int);
-                        }
-                        else if (projAttr.type == TypeReal) {
-                            float realValue;
-                            memcpy(&realValue, (char *)inputTuple + inputOffset, sizeof(float));
-                            std::cerr << "[Project DEBUG] REAL " << projAttr.name << " = " << realValue << "\n";
+        // **Step 1: Compute the offset of each attribute in the full schema**
+        for (size_t fullIdx = 0; fullIdx < fullAttrs.size(); fullIdx++) {
+            attributeOffsets[fullAttrs[fullIdx].name] = inputOffset; // Store offset
 
-                            memcpy((char *)data + outputOffset, &realValue, sizeof(float));
-                            outputOffset += sizeof(float);
-                            inputOffset += sizeof(float);
-                        }
-                        else { // TypeVarChar
-                            int varcharLength;
-                            memcpy(&varcharLength, (char *)inputTuple + inputOffset, sizeof(int));
-                            std::string varCharValue((char *)inputTuple + inputOffset + sizeof(int), varcharLength);
+            if (fullAttrs[fullIdx].type == TypeInt || fullAttrs[fullIdx].type == TypeReal) {
+                inputOffset += sizeof(int);
+            } else { // TypeVarChar
+                int varCharLen;
+                memcpy(&varCharLen, (char *)inputTuple + inputOffset, sizeof(int));
+                inputOffset += sizeof(int) + varCharLen;
+            }
+        }
 
-                            std::cerr << "[Project DEBUG] VARCHAR " << projAttr.name << " = " << varCharValue << "\n";
+        // **Step 2: Extract the correct attributes using the precomputed offsets**
+        for (size_t projIdx = 0; projIdx < projectedAttrs.size(); projIdx++) {
+            const Attribute &projAttr = projectedAttrs[projIdx];
 
-                            memcpy((char *)data + outputOffset, (char *)inputTuple + inputOffset, sizeof(int) + varcharLength);
-                            outputOffset += sizeof(int) + varcharLength;
-                            inputOffset += sizeof(int) + varcharLength;
-                        }
-                    }
-                    break;
-                }
+            // Check if the attribute is in the schema
+            if (attributeOffsets.find(projAttr.name) == attributeOffsets.end()) {
+                continue;
+            }
+
+            int attrOffset = attributeOffsets[projAttr.name]; // Get correct offset
+
+            // Check for NULL indicator
+            bool isNull = inputNullIndicator[projIdx / 8] & (1 << (7 - (projIdx % 8)));
+            if (isNull) {
+                outputNullIndicator[projIdx / 8] |= (1 << (7 - (projIdx % 8)));
+                continue;
+            }
+
+            // **Extract and Copy the Attribute**
+            if (projAttr.type == TypeInt) {
+                int intValue;
+                memcpy(&intValue, (char *)inputTuple + attrOffset, sizeof(int));
+
+                memcpy((char *)data + outputOffset, &intValue, sizeof(int));
+                outputOffset += sizeof(int);
+            }
+            else if (projAttr.type == TypeReal) {
+                float realValue;
+                memcpy(&realValue, (char *)inputTuple + attrOffset, sizeof(float));;
+
+                memcpy((char *)data + outputOffset, &realValue, sizeof(float));
+                outputOffset += sizeof(float);
+            }
+            else { // TypeVarChar
+                int varcharLength;
+                memcpy(&varcharLength, (char *)inputTuple + attrOffset, sizeof(int));
+                std::string varCharValue((char *)inputTuple + attrOffset + sizeof(int), varcharLength);
+
+                memcpy((char *)data + outputOffset, (char *)inputTuple + attrOffset, sizeof(int) + varcharLength);
+                outputOffset += sizeof(int) + varcharLength;
             }
         }
 

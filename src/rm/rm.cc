@@ -344,7 +344,7 @@ namespace PeterDB {
         memcpy(value + sizeof(unsigned), tableName.c_str(), tableNameLength); // Store actual string
 
         if (scan("Tables", "table-name", EQ_OP, value, projectedAttributes, rmScanIterator) != 0) {
-            std::cerr << "[DEBUG] Failed to scan 'Tables' table" << std::endl;
+            std::cerr << "[deleteTable DEBUG] Failed to scan 'Tables' table" << std::endl;
             rbfm.closeFile(tablesFileHandle);
             return -1;
         }
