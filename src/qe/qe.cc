@@ -372,7 +372,40 @@ namespace PeterDB {
         }
     }
 
-    INLJoin::INLJoin(Iterator *leftIn, IndexScan *rightIn, const Condition &condition) {
+    INLJoin::INLJoin(Iterator *leftIn, IndexScan *rightIn, const Condition &condition)
+        :leftIn(leftIn), rightIn(rightIn), condition(condition), currentLeftTupleValid(false){
+
+        // **Step 1: Retrieve attribute schemas**
+        leftIn->getAttributes(leftAttrs);
+        rightIn->getAttributes(rightAttrs);
+
+        // **Step 2: Construct output schema (concatenation of left and right attributes)**
+        joinedAttrs = leftAttrs;
+        joinedAttrs.insert(joinedAttrs.end(), rightAttrs.begin(), rightAttrs.end());
+
+        // **Step 3: Locate the join attribute in both tables**
+        leftKeyOffset = -1;
+        rightKeyOffset = -1;
+
+        for (size_t i = 0; i < leftAttrs.size(); i++) {
+            if (leftAttrs[i].name == condition.lhsAttr) {
+                leftKeyOffset = i;
+                leftKeyType = leftAttrs[i].type;
+                break;
+            }
+        }
+
+        for (size_t i = 0; i < rightAttrs.size(); i++) {
+            if (rightAttrs[i].name == condition.rhsAttr) {
+                rightKeyOffset = i;
+                rightKeyType = rightAttrs[i].type;
+                break;
+            }
+        }
+
+        if (leftKeyOffset == -1 || rightKeyOffset == -1) {
+            std::cerr << "[INLJoin ERROR] Join attribute not found in table schemas!" << std::endl;
+        }
 
     }
 
@@ -381,11 +414,96 @@ namespace PeterDB {
     }
 
     RC INLJoin::getNextTuple(void *data) {
-        return -1;
+        while (true) {
+            // **Step 1: Get new left tuple if necessary**
+            if (!currentLeftTupleValid) {
+                if (leftIn->getNextTuple(leftTuple) == QE_EOF) {
+                    return QE_EOF; // No more tuples
+                }
+
+                void *leftKey = extractAttribute(leftTuple, leftAttrs, leftKeyOffset, leftKeyType);
+                if (!leftKey) continue; // Skip NULL keys
+
+                // **Step 2: Set the right index scan to find matches**
+                rightIn->setIterator(leftKey, leftKey, true, true);
+                currentLeftTupleValid = true;
+            }
+
+            // **Step 3: Fetch matching right tuples**
+            if (rightIn->getNextTuple(rightTuple) == QE_EOF) {
+                currentLeftTupleValid = false; // Reset left tuple after all right matches are exhausted
+                continue;
+            }
+
+            // **Step 4: Merge and return joined tuple**
+            mergeTuples(leftTuple, rightTuple, data);
+            return 0;
+        }
     }
 
     RC INLJoin::getAttributes(std::vector<Attribute> &attrs) const {
-        return -1;
+        attrs = joinedAttrs;
+        return 0;
+    }
+
+    void *INLJoin::extractAttribute(const void *tuple, const std::vector<Attribute> &attrs, int attrIndex, AttrType type) {
+        int offset = ceil((float)attrs.size() / 8);  // Skip null indicator
+
+        for (int i = 0; i < attrIndex; i++) {
+            if (attrs[i].type == TypeInt || attrs[i].type == TypeReal) {
+                offset += sizeof(int);
+            } else {
+                int varcharLen;
+                memcpy(&varcharLen, (char *)tuple + offset, sizeof(int));
+                offset += sizeof(int) + varcharLen;
+            }
+        }
+
+        return (char *)tuple + offset;
+    }
+
+    void INLJoin::mergeTuples(const void *leftTuple, const void *rightTuple, void *outputTuple) {
+        int leftNullIndicatorSize = ceil((float)leftAttrs.size() / 8);
+        int rightNullIndicatorSize = ceil((float)rightAttrs.size() / 8);
+        int outputNullIndicatorSize = ceil((float)(leftAttrs.size() + rightAttrs.size()) / 8);
+
+        char *outputData = (char *)outputTuple;
+        memset(outputData, 0, outputNullIndicatorSize);
+
+        int leftOffset = leftNullIndicatorSize;
+        int rightOffset = rightNullIndicatorSize;
+        int outputOffset = outputNullIndicatorSize;
+
+        memcpy(outputData, leftTuple, leftNullIndicatorSize);
+        memcpy(outputData + leftNullIndicatorSize, rightTuple, rightNullIndicatorSize);
+
+        for (const auto &attr : leftAttrs) {
+            if (attr.type == TypeInt || attr.type == TypeReal) {
+                memcpy(outputData + outputOffset, (char *)leftTuple + leftOffset, sizeof(int));
+                outputOffset += sizeof(int);
+                leftOffset += sizeof(int);
+            } else {
+                int varcharLen;
+                memcpy(&varcharLen, (char *)leftTuple + leftOffset, sizeof(int));
+                memcpy(outputData + outputOffset, (char *)leftTuple + leftOffset, sizeof(int) + varcharLen);
+                outputOffset += sizeof(int) + varcharLen;
+                leftOffset += sizeof(int) + varcharLen;
+            }
+        }
+
+        for (const auto &attr : rightAttrs) {
+            if (attr.type == TypeInt || attr.type == TypeReal) {
+                memcpy(outputData + outputOffset, (char *)rightTuple + rightOffset, sizeof(int));
+                outputOffset += sizeof(int);
+                rightOffset += sizeof(int);
+            } else {
+                int varcharLen;
+                memcpy(&varcharLen, (char *)rightTuple + rightOffset, sizeof(int));
+                memcpy(outputData + outputOffset, (char *)rightTuple + rightOffset, sizeof(int) + varcharLen);
+                outputOffset += sizeof(int) + varcharLen;
+                rightOffset += sizeof(int) + varcharLen;
+            }
+        }
     }
 
     GHJoin::GHJoin(Iterator *leftIn, Iterator *rightIn, const Condition &condition, const unsigned int numPartitions) {

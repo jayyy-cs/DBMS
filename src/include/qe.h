@@ -266,6 +266,27 @@ namespace PeterDB {
 
         // For attribute in std::vector<Attribute>, name it as rel.attr
         RC getAttributes(std::vector<Attribute> &attrs) const override;
+    private:
+        Iterator *leftIn;         // Outer relation (left table)
+        IndexScan *rightIn;       // Inner relation (index scan on right table)
+        Condition condition;      // Join condition
+
+        std::vector<Attribute> leftAttrs;   // Schema for left table
+        std::vector<Attribute> rightAttrs;  // Schema for right table
+        std::vector<Attribute> joinedAttrs; // Schema for output tuple
+
+        char leftTuple[PAGE_SIZE];   // Buffer for left tuple
+        char rightTuple[PAGE_SIZE];  // Buffer for right tuple
+
+        int leftKeyOffset;    // Offset of join attribute in left tuple
+        int rightKeyOffset;   // Offset of join attribute in right tuple
+        AttrType leftKeyType;  // Data type of left join key
+        AttrType rightKeyType; // Data type of right join key
+
+        bool currentLeftTupleValid;  // Flag to track if left tuple is still valid
+
+        void *extractAttribute(const void *tuple, const std::vector<Attribute> &attrs, int attrIndex, AttrType type);
+        void mergeTuples(const void *leftTuple, const void *rightTuple, void *outputTuple);
     };
 
     // 10 extra-credit points
