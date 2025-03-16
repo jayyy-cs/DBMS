@@ -732,7 +732,7 @@ namespace PeterDB {
         }
 
         outputAttr.name += "(" + aggAttr.name + ")";
-        outputAttr.type = (op == COUNT) ? TypeInt : TypeReal;
+        outputAttr.type = TypeReal;
         outputAttr.length = 4;
         attrs.push_back(outputAttr);
 
