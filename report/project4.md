@@ -98,11 +98,15 @@ How it Works:
 ### 9. Implementation Detail
 - Have you added your own module or source file (.cc or .h)?
   Clearly list the changes on files and CMakeLists.txt, if any.
-
+No, I did not add any new .cc or .h files. All implementations were done by modifying the existing files.
 
 
 - Other implementation details:
-
+Ensured correctness in attribute extraction:
+    Fixed issues in Project and Aggregate to extract the correct attributes.
+Optimized Index Nested Loop Join (INLJoin):
+  Ensured efficient use of IndexScan for lookups.
+Improved null handling across all operators.
 
 
 ### 10. Member contribution (for team of two)
