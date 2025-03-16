@@ -333,12 +333,19 @@ namespace PeterDB {
         // E.g. Relation=rel, attribute=attr, aggregateOp=MAX
         // output attrName = "MAX(rel.attr)"
         RC getAttributes(std::vector<Attribute> &attrs) const override;
+        bool extractGroupValue(const void *tuple, const Attribute &groupAttr, std::string &groupKey);
+        bool extractAggValue(const void *tuple, const Attribute &aggAttr, float &aggValue);
     private:
         Iterator *input;
         Attribute aggAttr;
         AggregateOp op;
         bool computed; // Flag to track if aggregation has already been computed
         float result; // Stores the final aggregated result
+
+        Attribute groupAttr;
+        bool isGroupBy;
+        std::unordered_map<std::string, std::pair<float, int>> groupHashTable; // Stores group aggregate results
+        std::unordered_map<std::string, std::pair<float, int>>::iterator groupIterator;
     };
 } // namespace PeterDB
 

@@ -525,7 +525,59 @@ namespace PeterDB {
     Aggregate::Aggregate(Iterator *input, const Attribute &aggAttr, AggregateOp op)
     : input(input), aggAttr(aggAttr), op(op), computed(false), result(0) {}
 
-    Aggregate::Aggregate(Iterator *input, const Attribute &aggAttr, const Attribute &groupAttr, AggregateOp op) {
+    Aggregate::Aggregate(Iterator *input, const Attribute &aggAttr, const Attribute &groupAttr, AggregateOp op)
+        :input(input), aggAttr(aggAttr), groupAttr(groupAttr), op(op), computed(false), isGroupBy(true)
+    {
+        // Initialize the group-based hash table
+        char tuple[PAGE_SIZE];
+
+        // Read all input tuples and aggregate into the hash table
+        while (input->getNextTuple(tuple) != QE_EOF) {
+            std::string groupKey;
+            float aggValue;
+
+            if (!extractGroupValue(tuple, groupAttr, groupKey)) {
+                continue; // Skip if failed to extract the group value
+            }
+
+            if (!extractAggValue(tuple, aggAttr, aggValue)) {
+                continue; // Skip if failed to extract the aggregate value
+            }
+
+            // Update aggregation in the hash table
+            if (groupHashTable.find(groupKey) == groupHashTable.end()) {
+                // Initialize the group entry
+                if (op == COUNT) {
+                    groupHashTable[groupKey] = {1, 1}; // {sum, count}
+                } else {
+                    groupHashTable[groupKey] = {aggValue, 1}; // {sum, count}
+                }
+            } else {
+                auto &entry = groupHashTable[groupKey];
+
+                switch (op) {
+                    case MAX:
+                        entry.first = std::max(entry.first, aggValue);
+                    break;
+                    case MIN:
+                        entry.first = std::min(entry.first, aggValue);
+                    break;
+                    case SUM:
+                        entry.first += aggValue;
+                    break;
+                    case AVG:
+                        entry.first += aggValue;
+                    entry.second += 1; // Count
+                    break;
+                    case COUNT:
+                        entry.second += 1;
+                    break;
+                }
+            }
+        }
+
+        // Initialize iterator over hash table
+        groupIterator = groupHashTable.begin();
 
     }
 
@@ -534,94 +586,140 @@ namespace PeterDB {
     }
 
     RC Aggregate::getNextTuple(void *data) {
-        if (computed) {
-            return QE_EOF;
-        }
-
-        char tuple[PAGE_SIZE];
-        int count = 0;
-        float sum = 0;
-        float maxVal = std::numeric_limits<float>::lowest();
-        float minVal = std::numeric_limits<float>::max();
-
-        std::vector<Attribute> fullAttrs;
-        input->getAttributes(fullAttrs);
-        // Determine the correct offset for `aggAttr`
-        int offset = ceil((float) fullAttrs.size() / 8);  // Start after null indicator
-        int attrOffset = -1;
-
-        for (const Attribute &attr : fullAttrs) {
-            if (attr.name == aggAttr.name) {
-                attrOffset = offset;
-                break;
+        if (!isGroupBy) {
+            if (computed) {
+                return QE_EOF;
             }
-            // Move offset based on attribute type
-            if (attr.type == TypeInt || attr.type == TypeReal) {
-                offset += sizeof(int);
-            } else {  // TypeVarChar
-                int varCharLength;
-                memcpy(&varCharLength, (char *)tuple + offset, sizeof(int));
-                offset += sizeof(int) + varCharLength;
-            }
-        }
 
-        if (attrOffset == -1) {
-            std::cerr << "[Aggregate ERROR] Attribute not found in tuple schema: " << aggAttr.name << std::endl;
-            return -1; // Attribute not found
-        }
+            char tuple[PAGE_SIZE];
+            int count = 0;
+            float sum = 0;
+            float maxVal = std::numeric_limits<float>::lowest();
+            float minVal = std::numeric_limits<float>::max();
 
-        // Scan through all tuples to compute aggregation
-        while (input->getNextTuple(tuple) != QE_EOF) {
-            void *attrValue = (char *)tuple + attrOffset; // Extract the correct attribute
+            std::vector<Attribute> fullAttrs;
+            input->getAttributes(fullAttrs);
+            // Determine the correct offset for `aggAttr`
+            int offset = ceil((float) fullAttrs.size() / 8);  // Start after null indicator
+            int attrOffset = -1;
 
-            if (aggAttr.type == TypeInt) {
-                int value;
-                memcpy(&value, attrValue, sizeof(int));
-                float convertedValue = (float)value;
-
-                switch (op) {
-                    case MAX: maxVal = std::max(maxVal, convertedValue); break;
-                    case MIN: minVal = std::min(minVal, convertedValue); break;
-                    case SUM:
-                    case AVG: sum += convertedValue; break;
-                    case COUNT: break;
+            for (const Attribute &attr : fullAttrs) {
+                if (attr.name == aggAttr.name) {
+                    attrOffset = offset;
+                    break;
                 }
-            } else if (aggAttr.type == TypeReal) {
-                float value;
-                memcpy(&value, attrValue, sizeof(float));
-
-                switch (op) {
-                    case MAX: maxVal = std::max(maxVal, value); break;
-                    case MIN: minVal = std::min(minVal, value); break;
-                    case SUM:
-                    case AVG: sum += value; break;
-                    case COUNT: break;
+                // Move offset based on attribute type
+                if (attr.type == TypeInt || attr.type == TypeReal) {
+                    offset += sizeof(int);
+                } else {  // TypeVarChar
+                    int varCharLength;
+                    memcpy(&varCharLength, (char *)tuple + offset, sizeof(int));
+                    offset += sizeof(int) + varCharLength;
                 }
             }
 
-            count++;
+            if (attrOffset == -1) {
+                std::cerr << "[Aggregate ERROR] Attribute not found in tuple schema: " << aggAttr.name << std::endl;
+                return -1; // Attribute not found
+            }
+
+            // Scan through all tuples to compute aggregation
+            while (input->getNextTuple(tuple) != QE_EOF) {
+                void *attrValue = (char *)tuple + attrOffset; // Extract the correct attribute
+
+                if (aggAttr.type == TypeInt) {
+                    int value;
+                    memcpy(&value, attrValue, sizeof(int));
+                    float convertedValue = (float)value;
+
+                    switch (op) {
+                        case MAX: maxVal = std::max(maxVal, convertedValue); break;
+                        case MIN: minVal = std::min(minVal, convertedValue); break;
+                        case SUM:
+                        case AVG: sum += convertedValue; break;
+                        case COUNT: break;
+                    }
+                } else if (aggAttr.type == TypeReal) {
+                    float value;
+                    memcpy(&value, attrValue, sizeof(float));
+
+                    switch (op) {
+                        case MAX: maxVal = std::max(maxVal, value); break;
+                        case MIN: minVal = std::min(minVal, value); break;
+                        case SUM:
+                        case AVG: sum += value; break;
+                        case COUNT: break;
+                    }
+                }
+
+                count++;
+            }
+
+            // Compute final aggregate result
+            switch (op) {
+                case MAX: result = maxVal; break;
+                case MIN: result = minVal; break;
+                case SUM: result = sum; break;
+                case AVG: result = (count > 0) ? sum / count : 0; break;
+                case COUNT: result = (float)count; break;
+            }
+
+            // Return single tuple with the computed result
+            char *nullIndicator = (char *)data;
+            memset(nullIndicator, 0, 1);
+            memcpy(data + 1, &result, sizeof(float));
+
+            computed = true;
+            return 0;
         }
 
-        // Compute final aggregate result
-        switch (op) {
-            case MAX: result = maxVal; break;
-            case MIN: result = minVal; break;
-            case SUM: result = sum; break;
-            case AVG: result = (count > 0) ? sum / count : 0; break;
-            case COUNT: result = (float)count; break;
-        }
+        // **Group-Based Hash Aggregation Logic**
+        if (groupIterator == groupHashTable.end()) return QE_EOF;
 
-        // Return single tuple with the computed result
         char *nullIndicator = (char *)data;
-        memset(nullIndicator, 0, 1);
-        memcpy(data + 1, &result, sizeof(float));
+        memset(nullIndicator, 0, ceil((float)(1 + 1) / 8));
 
-        computed = true;
+        int offset = ceil((float)(1 + 1) / 8);
+
+        if (groupAttr.type == TypeInt) {
+            int groupInt = std::stoi(groupIterator->first);
+            memcpy((char *)data + offset, &groupInt, sizeof(int));
+            offset += sizeof(int);
+        } else if (groupAttr.type == TypeReal) {
+            float groupReal = std::stof(groupIterator->first);
+            memcpy((char *)data + offset, &groupReal, sizeof(float));
+            offset += sizeof(float);
+        } else {
+            int length = groupIterator->first.length();
+            memcpy((char *)data + offset, &length, sizeof(int));
+            offset += sizeof(int);
+            memcpy((char *)data + offset, groupIterator->first.c_str(), length);
+            offset += length;
+        }
+
+        float result;
+        if (op == AVG) {
+            result = groupIterator->second.first / groupIterator->second.second;
+        } else if (op == COUNT) {
+            result = (float)groupIterator->second.second;
+        } else {
+            result = groupIterator->second.first;
+        }
+
+        memcpy((char *)data + offset, &result, sizeof(float));
+
+        ++groupIterator;
+
         return 0;
     }
 
     RC Aggregate::getAttributes(std::vector<Attribute> &attrs) const {
         attrs.clear();
+
+        if (isGroupBy) {
+            attrs.push_back(groupAttr);
+        }
+
         Attribute outputAttr;
         outputAttr.name = "";
 
@@ -634,10 +732,54 @@ namespace PeterDB {
         }
 
         outputAttr.name += "(" + aggAttr.name + ")";
-        outputAttr.type = TypeReal;
+
+        if (op == COUNT) {
+            outputAttr.type = TypeInt;
+        } else {
+            outputAttr.type = TypeReal;
+        }
         outputAttr.length = 4;
         attrs.push_back(outputAttr);
 
         return 0;
+    }
+
+    bool Aggregate::extractGroupValue(const void *tuple, const Attribute &groupAttr, std::string &groupKey) {
+        int offset = ceil((float)(1) / 8); // Skip null indicator
+        if (groupAttr.type == TypeInt) {
+            int intVal;
+            memcpy(&intVal, (char *)tuple + offset, sizeof(int));
+            groupKey = std::to_string(intVal);
+            return true;
+        } else if (groupAttr.type == TypeReal) {
+            float realVal;
+            memcpy(&realVal, (char *)tuple + offset, sizeof(float));
+            groupKey = std::to_string(realVal);
+            return true;
+        } else {
+            int varcharLen;
+            memcpy(&varcharLen, (char *)tuple + offset, sizeof(int));
+            char varcharData[varcharLen];
+            memcpy(varcharData, (char *)tuple + offset + sizeof(int), varcharLen);
+            groupKey = std::string(varcharData, varcharLen);
+            return true;
+        }
+        return false;
+    }
+
+    bool Aggregate::extractAggValue(const void *tuple, const Attribute &aggAttr, float &aggValue) {
+        int offset = ceil((float)(1) / 8); // Skip null indicator
+        if (aggAttr.type == TypeInt) {
+            int intVal;
+            memcpy(&intVal, (char *)tuple + offset, sizeof(int));
+            aggValue = (float)intVal;
+            return true;
+        } else if (aggAttr.type == TypeReal) {
+            float realVal;
+            memcpy(&realVal, (char *)tuple + offset, sizeof(float));
+            aggValue = realVal;
+            return true;
+        }
+        return false;
     }
 } // namespace PeterDB
