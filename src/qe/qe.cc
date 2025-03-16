@@ -523,10 +523,10 @@ namespace PeterDB {
     }
 
     Aggregate::Aggregate(Iterator *input, const Attribute &aggAttr, AggregateOp op)
-    : input(input), aggAttr(aggAttr), op(op), computed(false), result(0) {}
+    : input(input), aggAttr(aggAttr), op(op), computed(false), result(0), isGroupBy(false) {}
 
     Aggregate::Aggregate(Iterator *input, const Attribute &aggAttr, const Attribute &groupAttr, AggregateOp op)
-        :input(input), aggAttr(aggAttr), groupAttr(groupAttr), op(op), computed(false), isGroupBy(true)
+        :input(input), aggAttr(aggAttr), groupAttr(groupAttr), op(op), computed(false), result(0), isGroupBy(true)
     {
         // Initialize the group-based hash table
         char tuple[PAGE_SIZE];
@@ -732,12 +732,7 @@ namespace PeterDB {
         }
 
         outputAttr.name += "(" + aggAttr.name + ")";
-
-        if (op == COUNT) {
-            outputAttr.type = TypeInt;
-        } else {
-            outputAttr.type = TypeReal;
-        }
+        outputAttr.type = (op == COUNT) ? TypeInt : TypeReal;
         outputAttr.length = 4;
         attrs.push_back(outputAttr);
 

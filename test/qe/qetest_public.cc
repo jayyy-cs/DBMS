@@ -556,6 +556,7 @@ namespace PeterDBTesting {
         outBuffer = malloc(bufSize);
 
         std::string tableName = "right";
+        remove(tableName.c_str());
         createAndPopulateTable(tableName, {"B", "C"}, 3000);
 
         // Create IndexScan

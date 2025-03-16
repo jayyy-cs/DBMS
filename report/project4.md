@@ -82,7 +82,17 @@ How it Works:
   4.Return a single tuple with the final result.
 
 - Describe how your group-based aggregation works. (If you have implemented this feature)
-
+How it Works:
+  1.Scan all tuples from the input iterator.
+  2.Extract the group-by attribute and use it as a key in a hash table.
+  3.For each group, update the aggregate values:
+    3.1 MIN: Track the smallest value in the group.
+    3.2 MAX: Track the largest value in the group.
+    3.3 SUM: Add up all values for the group.
+    3.4 AVG: Compute SUM / COUNT when retrieving results.
+    3.5 COUNT: Count the number of records in each group.
+  4.Iterate over the hash table and return results one by one.
+  5.Each output tuple contains the group-by attribute value and the computed aggregate result.
 
 
 ### 9. Implementation Detail
